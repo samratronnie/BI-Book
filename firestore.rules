@@ -1,0 +1,548 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'samratchowdhury070@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // --- Entity Validation Blueprints (synced with firebase-blueprint.json) ---
+
+    function isValidUserProfile(data, expectedUid) {
+      return data.keys().hasAll(['userId', 'fullName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'fullName', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == expectedUid
+        && isValidString(data.fullName, 2, 100)
+        && isValidString(data.email, 5, 150)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, expectedUid) {
+      return data.keys().hasAll(['userId', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == expectedUid
+        && isValidString(data.email, 5, 150)
+        && isValidId(data.grantedBy)
+        && data.grantedBy == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data, expectedCategoryId) {
+      return data.keys().hasAll(['categoryId', 'name', 'sortOrder', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['categoryId', 'name', 'sortOrder', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.categoryId)
+        && data.categoryId == expectedCategoryId
+        && data.categoryId.size() <= 64
+        && isValidString(data.name, 2, 40)
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContactNumber(data, expectedNumberId) {
+      return data.keys().hasAll(['numberId', 'label', 'phone', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['numberId', 'label', 'phone', 'updatedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.numberId)
+        && data.numberId == expectedNumberId
+        && data.numberId.size() <= 64
+        && isValidString(data.label, 2, 60)
+        && isValidString(data.phone, 7, 28)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteContactSettings(data) {
+      return data.keys().hasAll(['officeLocation', 'email', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['officeLocation', 'email', 'updatedBy', 'updatedAt'])
+        && isValidString(data.officeLocation, 2, 120)
+        && isValidString(data.email, 5, 150)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogBook(data, expectedBookId) {
+      return data.keys().hasAll([
+          'bookId',
+          'slug',
+          'title',
+          'subtitle',
+          'author',
+          'authorRole',
+          'authorBio',
+          'category',
+          'price',
+          'publisher',
+          'releaseDate',
+          'isbn',
+          'pages',
+          'format',
+          'language',
+          'coverImage',
+          'shortDescription',
+          'fullDescription',
+          'chapters',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookId',
+          'slug',
+          'title',
+          'subtitle',
+          'author',
+          'authorRole',
+          'authorBio',
+          'category',
+          'price',
+          'publisher',
+          'releaseDate',
+          'isbn',
+          'pages',
+          'format',
+          'language',
+          'coverImage',
+          'shortDescription',
+          'fullDescription',
+          'chapters',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isValidId(data.bookId)
+        && data.bookId == expectedBookId
+        && data.bookId.size() <= 64
+        && isValidString(data.slug, 2, 120)
+        && data.slug.matches('^[a-z0-9\\-]+$')
+        && isValidString(data.title, 2, 180)
+        && isValidString(data.subtitle, 0, 220)
+        && isValidString(data.author, 2, 100)
+        && isValidString(data.authorRole, 0, 120)
+        && isValidString(data.authorBio, 0, 1200)
+        && isValidString(data.category, 2, 40)
+        && (data.price is int || data.price is float)
+        && data.price >= 50 && data.price <= 50000
+        && isValidString(data.publisher, 2, 100)
+        && isValidString(data.releaseDate, 4, 40)
+        && isValidString(data.isbn, 10, 24)
+        && data.pages is int && data.pages >= 1 && data.pages <= 5000
+        && isValidString(data.format, 2, 60)
+        && isValidString(data.language, 2, 40)
+        && isValidString(data.coverImage, 0, 300)
+        && isValidString(data.shortDescription, 10, 600)
+        && data.fullDescription is list
+        && data.fullDescription.size() >= 1 && data.fullDescription.size() <= 12
+        && isValidString(data.fullDescription[0], 10, 2000)
+        && data.chapters is list
+        && data.chapters.size() <= 20
+        && (data.chapters.size() == 0 || isValidString(data.chapters[0], 1, 180))
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWishlistItem(data, expectedBookId) {
+      return data.keys().hasAll(['userId', 'bookId', 'bookTitle', 'addedAt'])
+        && data.keys().hasOnly(['userId', 'bookId', 'bookTitle', 'addedAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && isValidId(data.bookId)
+        && data.bookId == expectedBookId
+        && data.bookId.size() <= 64
+        && isValidString(data.bookTitle, 1, 180)
+        && data.addedAt is timestamp;
+    }
+
+    function isValidBookReview(data) {
+      return data.keys().hasAll([
+          'bookId',
+          'userId',
+          'reviewerName',
+          'rating',
+          'comment',
+          'verifiedPurchase',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bookId',
+          'userId',
+          'reviewerName',
+          'rating',
+          'comment',
+          'verifiedPurchase',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.bookId)
+        && data.bookId.size() <= 64
+        && isValidId(data.userId)
+        && isValidString(data.reviewerName, 2, 100)
+        && (data.rating is int || data.rating is float)
+        && data.rating >= 1 && data.rating <= 5
+        && isValidString(data.comment, 8, 1000)
+        && data.verifiedPurchase is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber',
+          'userId',
+          'bookId',
+          'bookTitle',
+          'edition',
+          'quantity',
+          'totalAmount',
+          'customerName',
+          'phone',
+          'address',
+          'city',
+          'postalCode',
+          'paymentMethod',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderNumber',
+          'userId',
+          'bookId',
+          'bookTitle',
+          'edition',
+          'quantity',
+          'totalAmount',
+          'customerName',
+          'phone',
+          'address',
+          'city',
+          'postalCode',
+          'paymentMethod',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidString(data.orderNumber, 9, 32)
+        && data.orderNumber.matches('^BI-[0-9]{6}$')
+        && isValidId(data.userId)
+        && isValidId(data.bookId)
+        && data.bookId.size() <= 64
+        && isValidString(data.bookTitle, 1, 180)
+        && data.edition in ['Hardcover', 'Paperback', 'E-Book']
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 20
+        && (data.totalAmount is int || data.totalAmount is float)
+        && data.totalAmount >= 1 && data.totalAmount <= 100000
+        && isValidString(data.customerName, 2, 100)
+        && isValidString(data.phone, 10, 24)
+        && isValidString(data.address, 5, 240)
+        && isValidString(data.city, 2, 80)
+        && isValidString(data.postalCode, 5, 16)
+        && data.paymentMethod in ['Cash on Delivery', 'UPI', 'Credit / Debit Card']
+        && data.status in ['confirmed', 'cancelled', 'delivered']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll([
+          'referenceId',
+          'userId',
+          'fullName',
+          'email',
+          'subject',
+          'message',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceId',
+          'userId',
+          'fullName',
+          'email',
+          'subject',
+          'message',
+          'createdAt'
+        ])
+        && isValidString(data.referenceId, 10, 32)
+        && data.referenceId.matches('^BIB-[0-9]{6}$')
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && isValidString(data.fullName, 2, 100)
+        && isValidString(data.email, 5, 150)
+        && isValidString(data.subject, 3, 160)
+        && isValidString(data.message, 10, 2000)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles (PII isolated to owner or admin; no collection-wide listing)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'updatedAt'])
+        && (isOwner(userId) || isAdmin());
+      allow delete: if false;
+
+      // 2. Wishlist Subcollection (Master Gate checks parent user profile exists)
+      match /wishlist/{bookId} {
+        allow get: if isValidId(userId) && isValidId(bookId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(bookId)
+          && isValidWishlistItem(incoming(), bookId)
+          && incoming().addedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(bookId) && isOwner(userId);
+      }
+    }
+
+    // 3. Admin Membership Registry (RBAC source of truth; self-promotion blocked)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 4. Managed Book Categories (Public catalog read; Admin-only write)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(categoryId)
+        && isValidCategory(incoming(), categoryId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(categoryId)
+        && isValidCategory(incoming(), categoryId)
+        && incoming().categoryId == existing().categoryId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sortOrder', 'updatedBy', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    // 5. Managed Contact Us Telephone Numbers (Public read; Admin-only write)
+    match /contactNumbers/{numberId} {
+      allow get: if isValidId(numberId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(numberId)
+        && isValidContactNumber(incoming(), numberId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(numberId)
+        && isValidContactNumber(incoming(), numberId)
+        && incoming().numberId == existing().numberId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'phone', 'updatedBy', 'updatedAt'])
+        && isAdmin();
+      allow delete: if isValidId(numberId) && isAdmin();
+    }
+
+    // 6. Site Contact Settings (Office location & email; Public single-doc read, Admin-only write)
+    match /siteSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'contact';
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(settingId)
+        && settingId == 'contact'
+        && isValidSiteContactSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(settingId)
+        && settingId == 'contact'
+        && isValidSiteContactSettings(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['officeLocation', 'email', 'updatedBy', 'updatedAt'])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 7. Managed Catalog Books & Descriptions (Public catalog read; Admin-only write)
+    match /books/{bookId} {
+      allow get: if isValidId(bookId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(bookId)
+        && isValidCatalogBook(incoming(), bookId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(bookId)
+        && isValidCatalogBook(incoming(), bookId)
+        && incoming().bookId == existing().bookId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'slug',
+          'title',
+          'subtitle',
+          'author',
+          'authorRole',
+          'authorBio',
+          'category',
+          'price',
+          'publisher',
+          'releaseDate',
+          'isbn',
+          'pages',
+          'format',
+          'language',
+          'coverImage',
+          'shortDescription',
+          'fullDescription',
+          'chapters',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isValidId(bookId) && isAdmin();
+    }
+
+    // 8. Book Reviews (Public read for catalog display; authenticated owner write; admin moderation)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidBookReview(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().verifiedPurchase == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(reviewId)
+        && isValidBookReview(incoming())
+        && incoming().userId == existing().userId
+        && incoming().bookId == existing().bookId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['verifiedPurchase', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid
+            && incoming().verifiedPurchase == existing().verifiedPurchase
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reviewerName', 'rating', 'comment', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(reviewId)
+        && isSignedIn()
+        && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 9. Book Orders (PII isolated to owner; terminal state locking with admin override)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(orderId)
+        && isValidBookOrder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'confirmed'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(orderId)
+        && isValidBookOrder(incoming())
+        && incoming().userId == existing().userId
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid
+            && existing().status == 'confirmed'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 10. Contact Inquiries (PII isolated to authenticated submitter or admin single-doc get)
+    match /contactMessages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

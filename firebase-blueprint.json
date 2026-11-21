@@ -1,0 +1,573 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private reader profile record owned strictly by the authenticated Firebase user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the reader.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Reader display name.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Reader email address (PII, owner-only read).",
+          "maxLength": 150
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update."
+        }
+      },
+      "required": ["userId", "fullName", "email", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership record checked by Firestore RBAC rules.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Administrator email address.",
+          "maxLength": 150
+        },
+        "grantedBy": {
+          "type": "string",
+          "description": "UID of the administrator who granted access.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "email", "grantedBy", "createdAt"]
+    },
+    "BookCategoryDoc": {
+      "title": "BookCategoryDoc",
+      "description": "Managed book subject category displayed in the storefront filter bar and catalog.",
+      "type": "object",
+      "properties": {
+        "categoryId": {
+          "type": "string",
+          "description": "Slugified unique identifier for the category.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display label of the book category.",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Display ordering index (0-500)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["categoryId", "name", "sortOrder", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ContactNumberDoc": {
+      "title": "ContactNumberDoc",
+      "description": "Managed Contact Us telephone line published by BI Books Publisher.",
+      "type": "object",
+      "properties": {
+        "numberId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Desk or department label (e.g., Reader Support Desk).",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "phone": {
+          "type": "string",
+          "description": "Formatted public contact telephone number.",
+          "minLength": 7,
+          "maxLength": 28
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["numberId", "label", "phone", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "SiteContactSettings": {
+      "title": "SiteContactSettings",
+      "description": "Public publisher office location and email shown in Contact Us and Footer.",
+      "type": "object",
+      "properties": {
+        "officeLocation": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 150
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["officeLocation", "email", "updatedBy", "updatedAt"]
+    },
+    "CatalogBookDoc": {
+      "title": "CatalogBookDoc",
+      "description": "Managed catalog book record including descriptions, metadata, and chapter outline.",
+      "type": "object",
+      "properties": {
+        "bookId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "author": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "authorRole": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "authorBio": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "price": {
+          "type": "number",
+          "description": "Retail price in INR (50-50000)."
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "releaseDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "isbn": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24
+        },
+        "pages": {
+          "type": "number"
+        },
+        "format": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "language": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "coverImage": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "shortDescription": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 600
+        },
+        "fullDescription": {
+          "type": "array",
+          "description": "Bounded list of overview paragraphs (1-12 items)."
+        },
+        "chapters": {
+          "type": "array",
+          "description": "Bounded list of chapter titles (0-20 items)."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bookId",
+        "slug",
+        "title",
+        "subtitle",
+        "author",
+        "authorRole",
+        "authorBio",
+        "category",
+        "price",
+        "publisher",
+        "releaseDate",
+        "isbn",
+        "pages",
+        "format",
+        "language",
+        "coverImage",
+        "shortDescription",
+        "fullDescription",
+        "chapters",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "A book saved in a reader's personal wishlist subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "description": "Catalog book identifier.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookTitle": {
+          "type": "string",
+          "description": "Book title snapshot for wishlist rendering.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when book was saved."
+        }
+      },
+      "required": ["userId", "bookId", "bookTitle", "addedAt"]
+    },
+    "BookReviewDoc": {
+      "title": "BookReviewDoc",
+      "description": "Public reader review attached to a catalog book.",
+      "type": "object",
+      "properties": {
+        "bookId": {
+          "type": "string",
+          "description": "Catalog book identifier.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Author Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewerName": {
+          "type": "string",
+          "description": "Display name shown alongside the review.",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "rating": {
+          "type": "number",
+          "description": "Star rating from 1 to 5."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Written reader review.",
+          "minLength": 8,
+          "maxLength": 1000
+        },
+        "verifiedPurchase": {
+          "type": "boolean",
+          "description": "System-verified flag; must be false on client creation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when review was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when review was last edited."
+        }
+      },
+      "required": [
+        "bookId",
+        "userId",
+        "reviewerName",
+        "rating",
+        "comment",
+        "verifiedPurchase",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookOrder": {
+      "title": "BookOrder",
+      "description": "Private customer book order with delivery details (PII restricted to owner or admin).",
+      "type": "object",
+      "properties": {
+        "orderNumber": {
+          "type": "string",
+          "description": "Formatted BI Book order reference.",
+          "maxLength": 32,
+          "pattern": "^BI-[0-9]{6}$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookId": {
+          "type": "string",
+          "description": "Ordered catalog book ID.",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookTitle": {
+          "type": "string",
+          "description": "Title of the ordered book.",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "edition": {
+          "type": "string",
+          "enum": ["Hardcover", "Paperback", "E-Book"]
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Number of copies ordered (1-20)."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total order amount in INR."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24
+        },
+        "address": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 240
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "postalCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 16
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Cash on Delivery", "UPI", "Credit / Debit Card"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "cancelled", "delivered"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderNumber",
+        "userId",
+        "bookId",
+        "bookTitle",
+        "edition",
+        "quantity",
+        "totalAmount",
+        "customerName",
+        "phone",
+        "address",
+        "city",
+        "postalCode",
+        "paymentMethod",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Support or publisher inquiry submitted through the BI Book Contact Us form.",
+      "type": "object",
+      "properties": {
+        "referenceId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^BIB-[0-9]{6}$"
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 150
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "message": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["referenceId", "userId", "fullName", "email", "subject", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only reader profile document containing email PII."
+    },
+    "/users/{userId}/wishlist/{bookId}": {
+      "schema": { "$ref": "#/entities/WishlistItem" },
+      "description": "Owner-only saved book wishlist subcollection gated on parent user profile."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator membership registry enforcing RBAC."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/BookCategoryDoc" },
+      "description": "Publicly readable book categories managed exclusively by admins."
+    },
+    "/contactNumbers/{numberId}": {
+      "schema": { "$ref": "#/entities/ContactNumberDoc" },
+      "description": "Publicly readable Contact Us telephone numbers managed exclusively by admins."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteContactSettings" },
+      "description": "Public publisher contact settings (office location, email) managed exclusively by admins."
+    },
+    "/books/{bookId}": {
+      "schema": { "$ref": "#/entities/CatalogBookDoc" },
+      "description": "Publicly readable catalog book descriptions and metadata managed exclusively by admins."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/BookReviewDoc" },
+      "description": "Publicly readable book reviews created and managed by authenticated owners or moderated by admins."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/BookOrder" },
+      "description": "Owner-only customer order records with delivery PII, terminal status lock, and admin override."
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Owner-only contact inquiries submitted to BI Books Publisher, readable by admins."
+    }
+  }
+}

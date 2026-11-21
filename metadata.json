@@ -1,0 +1,6 @@
+{
+  "name": "BI Book",
+  "description": "BI Book by BI Books Publisher — discover, search, and explore quality books across fiction, technology, business, education, literature, history, and science.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
