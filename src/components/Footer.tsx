@@ -5,11 +5,12 @@ export type LegalDocType = 'privacy' | 'terms';
 
 interface FooterProps {
   contactInfo?: SiteContactInfo;
+  isAdmin?: boolean;
   onNavigate: (target: NavTarget) => void;
   onOpenLegal: (doc: LegalDocType) => void;
 }
 
-const QUICK_LINKS: { id: NavTarget; label: string }[] = [
+const BASE_QUICK_LINKS: { id: NavTarget; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'books', label: 'Books' },
   { id: 'search', label: 'Search' },
@@ -17,14 +18,18 @@ const QUICK_LINKS: { id: NavTarget; label: string }[] = [
   { id: 'contact', label: 'Contact Us' },
   { id: 'signin', label: 'Sign In' },
   { id: 'signup', label: 'Sign Up' },
-  { id: 'admin', label: 'Admin Panel' },
 ];
 
 export function Footer({
   contactInfo = DEFAULT_CONTACT_INFO,
+  isAdmin = false,
   onNavigate,
   onOpenLegal,
 }: FooterProps) {
+  const quickLinks = isAdmin
+    ? [...BASE_QUICK_LINKS, { id: 'admin' as NavTarget, label: 'Admin Panel' }]
+    : BASE_QUICK_LINKS;
+
   return (
     <footer className="bg-[#0F172A] text-slate-300">
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
@@ -37,14 +42,27 @@ export function Footer({
                 e.preventDefault();
                 onNavigate('home');
               }}
-              className="font-serif text-2xl font-semibold tracking-tight text-white"
+              className="inline-flex items-center gap-3"
             >
-              BI Book
+              <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-white p-0.5 shadow-sm">
+                <img
+                  src="/assets/aistudio/BI_books_logo_2873988f.jpeg"
+                  alt="Bharat International Book Press logo"
+                  className="h-full w-full object-contain"
+                />
+              </span>
+              <div>
+                <span className="block font-serif text-2xl font-semibold leading-none tracking-tight text-white">
+                  BI Book
+                </span>
+                <span className="mt-1 block text-xs font-medium text-amber-400">
+                  Bharat International Book Press
+                </span>
+              </div>
             </a>
-            <p className="mt-1 text-xs font-medium text-amber-400">BI Books Publisher</p>
             <p className="mt-4 max-w-sm text-sm leading-relaxed text-slate-400">
-              Bringing thoughtfully edited books across education, business, technology,
-              literature, history, and science to readers worldwide.
+              Bringing thoughtfully edited scholarly and literary books in English and Bengali to
+              readers worldwide.
             </p>
             <p className="mt-4 text-xs text-slate-400">
               {contactInfo.officeLocation}{' '}
@@ -59,7 +77,7 @@ export function Footer({
           <div className="md:col-span-4">
             <h2 className="font-sans text-sm font-semibold text-white">Quick Links</h2>
             <ul className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2.5 text-sm">
-              {QUICK_LINKS.map((link) => (
+              {quickLinks.map((link) => (
                 <li key={link.id}>
                   <a
                     href={`#${link.id}`}

@@ -14,6 +14,8 @@ import {
   slugifyId,
 } from './catalog';
 import {
+  ADMIN_EMAILS,
+  isAuthorizedAdminEmail,
   validateBookEditor,
   validateCategoryName,
   validateCheckout,
@@ -254,4 +256,19 @@ test('parseParagraphs, formatParagraphs, parseChapters, slugifyId, and removeCat
   assert.deepEqual(result.categories, ['Technology', 'Philosophy']);
   assert.equal(result.books[0].category, 'Philosophy');
   assert.equal(result.books[1].category, 'Technology');
+});
+
+test('isAuthorizedAdminEmail restricts admin panel access strictly to the two designated emails', () => {
+  assert.equal(ADMIN_EMAILS.length, 2);
+  assert.equal(isAuthorizedAdminEmail('samratchowdhury070@gmail.com'), true);
+  assert.equal(isAuthorizedAdminEmail('bibookpresspublication@gmail.com'), true);
+  assert.equal(isAuthorizedAdminEmail('  SAMRATCHOWDHURY070@GMAIL.COM  '), true);
+  assert.equal(isAuthorizedAdminEmail('BiBookPressPublication@gmail.com'), true);
+
+  assert.equal(isAuthorizedAdminEmail('reader@bibook.com'), false);
+  assert.equal(isAuthorizedAdminEmail('admin@bibook.com'), false);
+  assert.equal(isAuthorizedAdminEmail('samratchowdhury070@gmail.com.evil.com'), false);
+  assert.equal(isAuthorizedAdminEmail(''), false);
+  assert.equal(isAuthorizedAdminEmail(null), false);
+  assert.equal(isAuthorizedAdminEmail(undefined), false);
 });

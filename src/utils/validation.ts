@@ -60,6 +60,17 @@ export const FIELD_LIMITS = {
   postalCodeMax: 16,
 } as const;
 
+export const ADMIN_EMAILS = [
+  'samratchowdhury070@gmail.com',
+  'bibookpresspublication@gmail.com',
+] as const;
+
+export function isAuthorizedAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return (ADMIN_EMAILS as readonly string[]).includes(normalized);
+}
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function isValidEmail(email: string): boolean {

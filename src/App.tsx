@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { ArrowLeft, Lock } from 'lucide-react';
 import { BOOKS_CATALOG } from './data/books';
 import { auth, formatFirebaseErrorMessage, trackAnalyticsEvent } from './firebase';
 import {
@@ -48,6 +49,7 @@ import {
   removeCategoryAndReassign,
   slugifyId,
 } from './utils/catalog';
+import { isAuthorizedAdminEmail } from './utils/validation';
 import { AboutSection } from './components/AboutSection';
 import { AdminPanel, type AdminActionResult } from './components/AdminPanel';
 import { AuthSection } from './components/AuthSection';
@@ -409,6 +411,8 @@ export default function App() {
     };
   }, [firebaseUser]);
 
+  const isAdmin = useMemo(() => isAuthorizedAdminEmail(firebaseUser?.email), [firebaseUser]);
+
   const wishlistIds = useMemo(() => {
     if (!firebaseUser) return guestWishlistIds;
     return Array.from(new Set([...cloudWishlistIds, ...guestWishlistIds]));
@@ -556,10 +560,13 @@ export default function App() {
     }, 30);
   }, []);
 
-  // --- Admin Panel Handlers ---
+  // --- Admin Panel Handlers (Strictly gated on authorized publisher emails) ---
 
   const handleAdminAddCategory = useCallback(
     async (name: string): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
       const nextList = [...categories, name];
       setCategories(nextList);
 
@@ -578,11 +585,14 @@ export default function App() {
       }
       return { ok: true, message: `Added category "${name}".`, cloudWarning };
     },
-    [categories, firebaseUser],
+    [categories, firebaseUser, isAdmin],
   );
 
   const handleAdminRemoveCategory = useCallback(
     async (category: string, replacementCategory?: string): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
       const { categories: nextCategories, books: nextBooks } = removeCategoryAndReassign(
         categories,
         managedBooks,
@@ -611,11 +621,14 @@ export default function App() {
       }
       return { ok: true, message: `Removed category "${category}".`, cloudWarning };
     },
-    [categories, managedBooks, selectedCategory, firebaseUser],
+    [categories, managedBooks, selectedCategory, firebaseUser, isAdmin],
   );
 
   const handleAdminAddContactNumber = useCallback(
     async (label: string, phone: string): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
       const entry: ContactNumber = {
         id: `num-${Date.now().toString(36)}`,
         label,
@@ -636,11 +649,14 @@ export default function App() {
       }
       return { ok: true, message: `Added contact number ${phone} (${label}).`, cloudWarning };
     },
-    [firebaseUser],
+    [firebaseUser, isAdmin],
   );
 
   const handleAdminRemoveContactNumber = useCallback(
     async (id: string): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
       const target = contactInfo.phoneNumbers.find((p) => p.id === id);
       setContactInfo((prev) => ({
         ...prev,
@@ -661,11 +677,14 @@ export default function App() {
         cloudWarning,
       };
     },
-    [contactInfo.phoneNumbers, firebaseUser],
+    [contactInfo.phoneNumbers, firebaseUser, isAdmin],
   );
 
   const handleAdminUpdateContactDetails = useCallback(
     async (officeLocation: string, email: string): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
       setContactInfo((prev) => ({ ...prev, officeLocation, email }));
 
       let cloudWarning: string | undefined;
@@ -678,11 +697,14 @@ export default function App() {
       }
       return { ok: true, message: 'Updated publishing office and contact email.', cloudWarning };
     },
-    [firebaseUser],
+    [firebaseUser, isAdmin],
   );
 
   const handleAdminSaveBook = useCallback(
     async (book: Book, isNew: boolean): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
       setManagedBooks((prev) =>
         isNew ? [book, ...prev] : prev.map((item) => (item.id === book.id ? book : item)),
       );
@@ -703,11 +725,14 @@ export default function App() {
         cloudWarning,
       };
     },
-    [firebaseUser],
+    [firebaseUser, isAdmin],
   );
 
   const handleAdminDeleteBook = useCallback(
     async (bookId: string): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
       const target = managedBooks.find((b) => b.id === bookId);
       setManagedBooks((prev) => prev.filter((item) => item.id !== bookId));
 
@@ -725,16 +750,17 @@ export default function App() {
         cloudWarning,
       };
     },
-    [managedBooks, firebaseUser],
+    [managedBooks, firebaseUser, isAdmin],
   );
 
   const handleAdminResetDefaults = useCallback(() => {
+    if (!isAdmin) return;
     setCategories([...BOOK_CATEGORIES]);
     setContactInfo(DEFAULT_CONTACT_INFO);
     setManagedBooks(BOOKS_CATALOG);
     setSelectedCategory('All');
     setSelectedAuthor('All');
-  }, []);
+  }, [isAdmin]);
 
   // --- Reader Interaction Handlers ---
 
@@ -923,8 +949,9 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       <Header
-        activeSection={adminOpen ? 'admin' : selectedBook ? 'book-detail' : activeNav}
+        activeSection={adminOpen && isAdmin ? 'admin' : selectedBook ? 'book-detail' : activeNav}
         session={session}
+        isAdmin={isAdmin}
         wishlistCount={wishlistIds.length}
         onNavigate={handleNavigate}
         onOpenWishlist={() => setWishlistOpen(true)}
@@ -933,23 +960,83 @@ export default function App() {
 
       <main className="flex-1">
         {adminOpen ? (
-          <AdminPanel
-            categories={categories}
-            contactInfo={contactInfo}
-            books={enrichedBooks}
-            session={session}
-            onBackToStorefront={() => handleNavigate('home')}
-            onNavigateSignIn={() => handleNavigate('signin')}
-            onPreviewBook={handleSelectBook}
-            onAddCategory={handleAdminAddCategory}
-            onRemoveCategory={handleAdminRemoveCategory}
-            onAddContactNumber={handleAdminAddContactNumber}
-            onRemoveContactNumber={handleAdminRemoveContactNumber}
-            onUpdateContactDetails={handleAdminUpdateContactDetails}
-            onSaveBook={handleAdminSaveBook}
-            onDeleteBook={handleAdminDeleteBook}
-            onResetDefaults={handleAdminResetDefaults}
-          />
+          isAdmin ? (
+            <AdminPanel
+              categories={categories}
+              contactInfo={contactInfo}
+              books={enrichedBooks}
+              session={session}
+              onBackToStorefront={() => handleNavigate('home')}
+              onNavigateSignIn={() => handleNavigate('signin')}
+              onPreviewBook={handleSelectBook}
+              onAddCategory={handleAdminAddCategory}
+              onRemoveCategory={handleAdminRemoveCategory}
+              onAddContactNumber={handleAdminAddContactNumber}
+              onRemoveContactNumber={handleAdminRemoveContactNumber}
+              onUpdateContactDetails={handleAdminUpdateContactDetails}
+              onSaveBook={handleAdminSaveBook}
+              onDeleteBook={handleAdminDeleteBook}
+              onResetDefaults={handleAdminResetDefaults}
+            />
+          ) : (
+            <section
+              data-testid="admin-access-restricted"
+              className="mx-auto max-w-2xl px-4 py-20 sm:px-6 lg:px-8"
+            >
+              <div className="rounded-lg border border-slate-200 bg-white p-8 sm:p-10">
+                <div className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-800">
+                  <Lock className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <p className="mt-5 text-xs font-semibold tracking-wide text-amber-800">
+                  Publisher Administration
+                </p>
+                <h1 className="mt-1 font-serif text-3xl font-semibold tracking-tight text-slate-900">
+                  Admin Access Restricted
+                </h1>
+                <p className="mt-3 text-sm leading-relaxed text-slate-600">
+                  The Bharat International Book Press Admin Panel is available only to authorized
+                  publisher administrator accounts. Please sign up or sign in with an authorized
+                  administrator email address to manage categories, contact numbers, and book
+                  descriptions.
+                </p>
+
+                {session && (
+                  <p className="mt-4 rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                    Currently signed in as{' '}
+                    <span className="font-semibold text-slate-900">{session.email}</span>, which
+                    does not have administrator privileges.
+                  </p>
+                )}
+
+                <div className="mt-7 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('signup')}
+                    className="inline-flex h-11 items-center justify-center rounded-md bg-[#D4A017] px-5 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#e5b530] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] focus-visible:ring-offset-2"
+                  >
+                    Sign Up / Sign In
+                  </button>
+                  {session && (
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="inline-flex h-11 items-center justify-center rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]"
+                    >
+                      Sign Out
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('home')}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    Back to Storefront
+                  </button>
+                </div>
+              </div>
+            </section>
+          )
         ) : selectedBook ? (
           <BookDetailPage
             book={selectedBook}
@@ -998,6 +1085,7 @@ export default function App() {
 
             <AuthSection
               session={session}
+              isAdmin={isAdmin}
               ordersCount={orders.length}
               wishlistCount={wishlistIds.length}
               recentOrders={orders}
@@ -1008,6 +1096,7 @@ export default function App() {
               onGoogleLogin={handleGoogleLogin}
               onPasswordReset={handlePasswordReset}
               onSignOut={handleSignOut}
+              onOpenAdmin={() => handleNavigate('admin')}
             />
 
             <AboutSection />
@@ -1024,6 +1113,7 @@ export default function App() {
 
       <Footer
         contactInfo={contactInfo}
+        isAdmin={isAdmin}
         onNavigate={handleNavigate}
         onOpenLegal={(doc) => setLegalDoc(doc)}
       />

@@ -5,6 +5,7 @@ import { validateSignIn, validateSignUp, isValidEmail } from '../utils/validatio
 
 interface AuthSectionProps {
   session: ActiveSession | null;
+  isAdmin?: boolean;
   ordersCount: number;
   wishlistCount: number;
   recentOrders: OrderReceipt[];
@@ -23,10 +24,12 @@ interface AuthSectionProps {
   onGoogleLogin: () => Promise<{ ok: boolean; error?: string }>;
   onPasswordReset: (email: string) => Promise<{ ok: boolean; error?: string }>;
   onSignOut: () => Promise<void> | void;
+  onOpenAdmin?: () => void;
 }
 
 export function AuthSection({
   session,
+  isAdmin = false,
   ordersCount,
   wishlistCount,
   signUpNameRef,
@@ -36,6 +39,7 @@ export function AuthSection({
   onGoogleLogin,
   onPasswordReset,
   onSignOut,
+  onOpenAdmin,
 }: AuthSectionProps) {
   // Sign Up state
   const [fullName, setFullName] = useState('');
@@ -217,13 +221,24 @@ export function AuthSection({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="self-start rounded-md border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] sm:self-auto whitespace-nowrap"
-            >
-              Sign Out
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+              {isAdmin && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="rounded-md bg-[#D4A017] px-4 py-2 text-xs font-semibold text-[#0F172A] hover:bg-[#e5b530] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] whitespace-nowrap"
+                >
+                  Open Admin Panel
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="rounded-md border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] whitespace-nowrap"
+              >
+                Sign Out
+              </button>
+            </div>
           </div>
         )}
 

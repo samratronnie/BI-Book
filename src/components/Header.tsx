@@ -15,30 +15,36 @@ export type NavTarget =
 interface HeaderProps {
   activeSection: NavTarget | 'book-detail';
   session: ActiveSession | null;
+  isAdmin: boolean;
   wishlistCount: number;
   onNavigate: (target: NavTarget) => void;
   onOpenWishlist: () => void;
   onSignOut: () => void;
 }
 
-const PRIMARY_NAV_ITEMS: { id: NavTarget; label: string }[] = [
+const BASE_NAV_ITEMS: { id: NavTarget; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'books', label: 'Books' },
   { id: 'search', label: 'Search' },
   { id: 'about', label: 'About Us' },
   { id: 'contact', label: 'Contact Us' },
-  { id: 'admin', label: 'Admin' },
 ];
 
 export function Header({
   activeSection,
   session,
+  isAdmin,
   wishlistCount,
   onNavigate,
   onOpenWishlist,
   onSignOut,
 }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+
+  const navItems = isAdmin
+    ? [...BASE_NAV_ITEMS, { id: 'admin' as NavTarget, label: 'Admin' }]
+    : BASE_NAV_ITEMS;
 
   const handleLinkClick = (target: NavTarget) => {
     setMobileOpen(false);
@@ -47,17 +53,29 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-800 bg-[#0F172A]/95 text-white backdrop-blur-sm">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-        {/* Zone 1: Brand wordmark */}
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+        {/* Zone 1: Top-left BI Books Press Logo + Brand wordmark */}
         <a
           href="#home"
           onClick={(e) => {
             e.preventDefault();
             handleLinkClick('home');
           }}
-          className="font-serif text-xl font-semibold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-sm"
+          className="inline-flex items-center gap-3 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded-sm"
         >
-          BI Book
+          {!logoError && (
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded bg-white p-0.5 shadow-sm ring-1 ring-white/20">
+              <img
+                src="/assets/aistudio/BI_books_logo_2873988f.jpeg"
+                alt="Bharat International Book Press logo"
+                onError={() => setLogoError(true)}
+                className="h-full w-full object-contain"
+              />
+            </span>
+          )}
+          <span className="font-serif text-xl font-semibold tracking-tight text-white whitespace-nowrap">
+            BI Book
+          </span>
         </a>
 
         {/* Zone 2: Primary navigation menu */}
@@ -65,7 +83,7 @@ export function Header({
           aria-label="Primary Navigation"
           className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300"
         >
-          {PRIMARY_NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const isCurrent = activeSection === item.id;
             return (
               <a
@@ -188,7 +206,7 @@ export function Header({
           className="border-t border-slate-800 bg-[#0F172A] px-4 py-4 md:hidden"
         >
           <div className="flex flex-col gap-1">
-            {PRIMARY_NAV_ITEMS.map((item) => (
+            {navItems.map((item) => (
               <a
                 key={item.id}
                 href={`#${item.id}`}

@@ -44,9 +44,10 @@ test('firestore.rules and firebase-blueprint.json exist and stay synchronized', 
 test('Dirty Dozen and Admin RBAC security gates are enforced across all collections', () => {
   const rules = fs.readFileSync(rulesPath, 'utf8');
 
-  // 1. Admin RBAC checks both /admins/{uid} and verified bootstrapped email
+  // 1. Admin RBAC checks /admins/{uid} and both verified authorized admin emails
   assert.ok(rules.includes('exists(/databases/$(database)/documents/admins/$(request.auth.uid))'));
-  assert.ok(rules.includes("request.auth.token.email == 'samratchowdhury070@gmail.com'"));
+  assert.ok(rules.includes("'samratchowdhury070@gmail.com'"));
+  assert.ok(rules.includes("'bibookpresspublication@gmail.com'"));
   assert.ok(rules.includes('request.auth.token.email_verified == true'));
 
   // 2. Identity & ownership checks
