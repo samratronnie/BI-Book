@@ -19,6 +19,8 @@ export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('email');
+googleProvider.addScope('profile');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 let analyticsInstance: Analytics | null = null;
@@ -149,14 +151,24 @@ export function formatFirebaseErrorMessage(error: unknown): string {
   if (code === 'auth/popup-blocked') {
     return 'Popup was blocked by the browser. Please allow popups for this site and try again.';
   }
+  if (code === 'auth/account-exists-with-different-credential') {
+    return 'An account already exists with this email using another sign-in method. Try signing in with email/password or Google.';
+  }
   if (code === 'auth/unauthorized-domain') {
-    return 'Add this preview domain to Firebase Console → Authentication → Settings → Authorized domains.';
+    const host =
+      typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '';
+    return host
+      ? `Domain "${host}" is not authorized yet in Firebase. Open Firebase Console (bi-book-b45c1) → Authentication → Settings → Authorized domains → Add domain, and add: ${host}`
+      : 'Add this preview domain to Firebase Console → Authentication → Settings → Authorized domains.';
   }
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts. Please wait a moment and try again.';
   }
   if (message.includes('Missing or insufficient permissions') || code === 'permission-denied') {
-    return 'Firestore permissions denied. Publish the generated firestore.rules in Firebase Console for project bi-book-b45c1.';
+    if (auth.currentUser && !auth.currentUser.emailVerified) {
+      return 'Your email address is not verified yet. Click the verification link in your inbox, then press "Refresh Status" (or sign in with Google) to sync with Firestore.';
+    }
+    return 'Firestore permissions denied. Publish the latest firestore.rules in Firebase Console for project bi-book-b45c1.';
   }
   if (message.includes('Quota exceeded')) {
     return 'Firestore daily quota exceeded. Quota resets tomorrow or can be upgraded in Firebase Console.';

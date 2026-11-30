@@ -25,12 +25,12 @@ export interface SiteContactInfo {
 
 export const DEFAULT_CONTACT_INFO: SiteContactInfo = {
   officeLocation: 'Kolkata, India',
-  email: 'contact@bibook.com',
+  email: 'bibookpresspublication@gmail.com',
   phoneNumbers: [
     {
       id: 'contact-primary',
       label: 'Main Publishing Desk',
-      phone: '+91 XXXXX XXXXX',
+      phone: '+91 70011 27572',
     },
   ],
 };
@@ -81,6 +81,7 @@ export interface ActiveSession {
   userId: string;
   fullName: string;
   email: string;
+  emailVerified: boolean;
   rememberMe: boolean;
 }
 

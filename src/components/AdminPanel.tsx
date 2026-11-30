@@ -3,10 +3,13 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  CloudUpload,
   ExternalLink,
   FolderKanban,
+  MailCheck,
   Phone,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -51,6 +54,9 @@ interface AdminPanelProps {
   onUpdateContactDetails: (officeLocation: string, email: string) => Promise<AdminActionResult>;
   onSaveBook: (book: Book, isNew: boolean) => Promise<AdminActionResult>;
   onDeleteBook: (bookId: string) => Promise<AdminActionResult>;
+  onSyncAllToFirestore?: () => Promise<AdminActionResult>;
+  onResendVerification?: () => Promise<{ ok: boolean; error?: string }>;
+  onRefreshVerification?: () => Promise<{ ok: boolean; verified?: boolean; error?: string }>;
   onResetDefaults: () => void;
 }
 
@@ -143,6 +149,9 @@ export function AdminPanel({
   onUpdateContactDetails,
   onSaveBook,
   onDeleteBook,
+  onSyncAllToFirestore,
+  onResendVerification,
+  onRefreshVerification,
   onResetDefaults,
 }: AdminPanelProps) {
   const [activeTab, setActiveTab] = useState<AdminSectionTab>('categories');
@@ -151,6 +160,8 @@ export function AdminPanel({
     cloudWarning?: string;
   } | null>(null);
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState<'resend' | 'refresh' | null>(null);
 
   // --- Categories state ---
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -554,17 +565,93 @@ export function AdminPanel({
 
             {/* Sync & Maintenance Utility Block (Desktop sidebar; rendered below content on mobile) */}
             <div className="hidden rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-600 lg:block">
-              <p className="font-semibold text-slate-900">Storage &amp; Sync</p>
+              <p className="font-semibold text-slate-900">Firebase Sync</p>
               {session ? (
-                <p className="mt-1.5 leading-relaxed">
-                  Signed in as <span className="font-medium text-slate-900">{session.email}</span>.
-                  Changes save locally and sync to Firebase Firestore when admin rules are active.
-                </p>
+                <>
+                  <p className="mt-1.5 leading-relaxed">
+                    Signed in as <span className="font-medium text-slate-900">{session.email}</span>
+                    .
+                  </p>
+                  {session.emailVerified ? (
+                    <>
+                      <p className="mt-1 font-medium text-emerald-700">
+                        Email verified · Firestore live sync enabled
+                      </p>
+                      {onSyncAllToFirestore && (
+                        <button
+                          type="button"
+                          disabled={syncingAll}
+                          onClick={async () => {
+                            setSyncingAll(true);
+                            const res = await onSyncAllToFirestore();
+                            setSyncingAll(false);
+                            setStatusNotice({
+                              message: res.message,
+                              cloudWarning: res.cloudWarning,
+                            });
+                          }}
+                          className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60"
+                        >
+                          <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                          {syncingAll ? 'Syncing to Firestore...' : 'Sync All Data to Firestore'}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <div className="mt-2.5 space-y-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-amber-950">
+                      <p className="flex items-start gap-1.5 leading-relaxed">
+                        <MailCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-800" aria-hidden="true" />
+                        Verify your email to allow Firestore admin writes.
+                      </p>
+                      <div className="flex flex-col gap-1.5">
+                        {onResendVerification && (
+                          <button
+                            type="button"
+                            disabled={verifyBusy !== null}
+                            onClick={async () => {
+                              setVerifyBusy('resend');
+                              const res = await onResendVerification();
+                              setVerifyBusy(null);
+                              setStatusNotice({
+                                message: res.ok
+                                  ? `Verification email sent to ${session.email}.`
+                                  : res.error ?? 'Could not send verification email.',
+                              });
+                            }}
+                            className="w-full rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-60"
+                          >
+                            {verifyBusy === 'resend' ? 'Sending...' : 'Resend Verification Email'}
+                          </button>
+                        )}
+                        {onRefreshVerification && (
+                          <button
+                            type="button"
+                            disabled={verifyBusy !== null}
+                            onClick={async () => {
+                              setVerifyBusy('refresh');
+                              const res = await onRefreshVerification();
+                              setVerifyBusy(null);
+                              setStatusNotice({
+                                message: res.verified
+                                  ? 'Email verified! Firestore sync is now active.'
+                                  : res.error ??
+                                    'Still awaiting verification. Click the inbox link, then refresh again.',
+                              });
+                            }}
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#0F172A] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                          >
+                            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                            {verifyBusy === 'refresh' ? 'Checking...' : 'Refresh Status'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
               ) : (
                 <>
                   <p className="mt-1.5 leading-relaxed">
-                    Changes update the storefront immediately and persist in this browser. Sign in
-                    with your admin account to sync to Firebase Firestore.
+                    Sign in with your authorized admin account to sync to Firebase Firestore.
                   </p>
                   <button
                     type="button"
@@ -1424,17 +1511,85 @@ export function AdminPanel({
 
             {/* Mobile Storage & Sync Utility Block (positioned below main management panel) */}
             <div className="mt-6 rounded-lg border border-slate-200 bg-white p-4 text-xs text-slate-600 lg:hidden">
-              <p className="font-semibold text-slate-900">Storage &amp; Sync</p>
+              <p className="font-semibold text-slate-900">Firebase Sync</p>
               {session ? (
-                <p className="mt-1.5 leading-relaxed">
-                  Signed in as <span className="font-medium text-slate-900">{session.email}</span>.
-                  Changes save locally and sync to Firebase Firestore when admin rules are active.
-                </p>
+                <>
+                  <p className="mt-1.5 leading-relaxed">
+                    Signed in as <span className="font-medium text-slate-900">{session.email}</span>
+                    .
+                  </p>
+                  {session.emailVerified ? (
+                    <>
+                      <p className="mt-1 font-medium text-emerald-700">
+                        Email verified · Firestore live sync enabled
+                      </p>
+                      {onSyncAllToFirestore && (
+                        <button
+                          type="button"
+                          disabled={syncingAll}
+                          onClick={async () => {
+                            setSyncingAll(true);
+                            const res = await onSyncAllToFirestore();
+                            setSyncingAll(false);
+                            setStatusNotice({
+                              message: res.message,
+                              cloudWarning: res.cloudWarning,
+                            });
+                          }}
+                          className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+                        >
+                          <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+                          {syncingAll ? 'Syncing to Firestore...' : 'Sync All Data to Firestore'}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      {onResendVerification && (
+                        <button
+                          type="button"
+                          disabled={verifyBusy !== null}
+                          onClick={async () => {
+                            setVerifyBusy('resend');
+                            const res = await onResendVerification();
+                            setVerifyBusy(null);
+                            setStatusNotice({
+                              message: res.ok
+                                ? `Verification email sent to ${session.email}.`
+                                : res.error ?? 'Could not send verification email.',
+                            });
+                          }}
+                          className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-950"
+                        >
+                          Resend Verification Email
+                        </button>
+                      )}
+                      {onRefreshVerification && (
+                        <button
+                          type="button"
+                          disabled={verifyBusy !== null}
+                          onClick={async () => {
+                            setVerifyBusy('refresh');
+                            const res = await onRefreshVerification();
+                            setVerifyBusy(null);
+                            setStatusNotice({
+                              message: res.verified
+                                ? 'Email verified! Firestore sync is now active.'
+                                : 'Still awaiting verification. Click the inbox link, then refresh again.',
+                            });
+                          }}
+                          className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white"
+                        >
+                          Refresh Status
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
               ) : (
                 <>
                   <p className="mt-1.5 leading-relaxed">
-                    Changes update the storefront immediately and persist in this browser. Sign in
-                    with your admin account to sync to Firebase Firestore.
+                    Sign in with your authorized admin account to sync to Firebase Firestore.
                   </p>
                   <button
                     type="button"

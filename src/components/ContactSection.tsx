@@ -121,9 +121,12 @@ export function ContactSection({
                     <dd className="mt-1 space-y-2" data-testid="contact-phone-list">
                       {contactInfo.phoneNumbers.map((entry) => (
                         <div key={entry.id} className="flex flex-col">
-                          <span className="font-mono text-base font-medium text-slate-900 tabular-nums">
+                          <a
+                            href={`tel:${entry.phone.replace(/[^\d+]/g, '')}`}
+                            className="font-mono text-base font-medium text-slate-900 tabular-nums hover:text-amber-700 transition-colors"
+                          >
                             {entry.phone}
-                          </span>
+                          </a>
                           {contactInfo.phoneNumbers.length > 1 && (
                             <span className="text-xs text-slate-500">{entry.label}</span>
                           )}

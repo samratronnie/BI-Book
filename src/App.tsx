@@ -10,9 +10,11 @@ import {
   deleteCategoryInFirestore,
   deleteContactNumberInFirestore,
   deleteWishlistBook,
+  ensureUserProfileDoc,
   loginWithFirebaseEmail,
   loginWithFirebaseGoogle,
   logoutFromFirebase,
+  refreshFirebaseAuthUser,
   registerWithFirebaseEmail,
   saveBookInFirestore,
   saveCategoryInFirestore,
@@ -21,6 +23,7 @@ import {
   saveSiteContactSettingsInFirestore,
   saveWishlistBook,
   sendFirebasePasswordReset,
+  sendFirebaseVerificationEmail,
   subscribeCatalogBooks,
   subscribeCategories,
   subscribeContactNumbers,
@@ -28,6 +31,9 @@ import {
   subscribeSiteContactSettings,
   subscribeUserOrders,
   subscribeUserWishlist,
+  syncAllCategoriesToFirestore,
+  syncAllContactNumbersToFirestore,
+  syncFullPublisherDataToFirestore,
 } from './services/firebaseService';
 import {
   BOOK_CATEGORIES,
@@ -96,7 +102,12 @@ function getRouteFromHash(): { view: 'home' | 'book' | 'admin'; slug: string | n
 export default function App() {
   // Firebase Authentication state
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+
+  // Track whether Firestore public CMS collections already hold cloud documents
+  const cloudCategoriesInitializedRef = useRef(false);
+  const cloudContactsInitializedRef = useRef(false);
 
   // Admin-managed publisher data (persisted locally + synced with Firebase when authenticated)
   const [categories, setCategories] = useState<string[]>(() => {
@@ -115,7 +126,20 @@ export default function App() {
       typeof stored.email === 'string' &&
       Array.isArray(stored.phoneNumbers)
     ) {
-      return stored;
+      const migratedEmail =
+        stored.email.trim().toLowerCase() === 'contact@bibook.com'
+          ? DEFAULT_CONTACT_INFO.email
+          : stored.email;
+      const migratedPhones = stored.phoneNumbers.map((entry) =>
+        entry.phone.trim() === '+91 XXXXX XXXXX'
+          ? { ...entry, phone: DEFAULT_CONTACT_INFO.phoneNumbers[0].phone }
+          : entry,
+      );
+      return {
+        ...stored,
+        email: migratedEmail,
+        phoneNumbers: migratedPhones,
+      };
     }
     return DEFAULT_CONTACT_INFO;
   });
@@ -160,21 +184,25 @@ export default function App() {
   const signUpNameRef = useRef<HTMLInputElement | null>(null);
   const signInEmailRef = useRef<HTMLInputElement | null>(null);
 
-  // Subscribe to Firebase Auth state
+  // Subscribe to Firebase Auth state & ensure user profile document exists for signed-in users
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
+      setEmailVerified(Boolean(user?.emailVerified));
       setAuthReady(true);
+      if (user) {
+        void ensureUserProfileDoc(user).catch(() => {
+          // Ignore if rules are still propagating
+        });
+      }
     });
     return () => unsubscribe();
   }, []);
 
-  // Subscribe to Firestore reviews & CMS collections only when auth is ready and user is authenticated
+  // Subscribe to public Firestore collections (reviews, categories, contact numbers, site settings, books)
+  // as soon as auth state has resolved so both signed-in and public storefront readers stay in sync.
   useEffect(() => {
-    if (!authReady || !firebaseUser) {
-      setCloudReviewsByBook({});
-      return;
-    }
+    if (!authReady) return;
 
     const unsubReviews = subscribePublicReviews(
       (grouped) => setCloudReviewsByBook(grouped),
@@ -185,6 +213,7 @@ export default function App() {
 
     const unsubCategories = subscribeCategories(
       (cloudCats) => {
+        cloudCategoriesInitializedRef.current = cloudCats.length > 0;
         if (cloudCats.length > 0) {
           setCategories(cloudCats.map((c) => c.name));
         }
@@ -196,6 +225,7 @@ export default function App() {
 
     const unsubContactNumbers = subscribeContactNumbers(
       (cloudNumbers) => {
+        cloudContactsInitializedRef.current = cloudNumbers.length > 0;
         if (cloudNumbers.length > 0) {
           setContactInfo((prev) => ({ ...prev, phoneNumbers: cloudNumbers }));
         }
@@ -273,7 +303,7 @@ export default function App() {
       unsubSiteSettings();
       unsubCatalogBooks();
     };
-  }, [authReady, firebaseUser]);
+  }, [authReady]);
 
   // Attach user-scoped Firestore listeners ONLY when auth is ready and user is authenticated
   useEffect(() => {
@@ -407,9 +437,10 @@ export default function App() {
       userId: firebaseUser.uid,
       fullName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'BI Book Reader',
       email: firebaseUser.email || '',
+      emailVerified,
       rememberMe: true,
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, emailVerified]);
 
   const isAdmin = useMemo(() => isAuthorizedAdminEmail(firebaseUser?.email), [firebaseUser]);
 
@@ -573,12 +604,16 @@ export default function App() {
       let cloudWarning: string | undefined;
       if (firebaseUser) {
         try {
-          await saveCategoryInFirestore(
-            firebaseUser.uid,
-            slugifyId(name, 'cat'),
-            name,
-            nextList.length - 1,
-          );
+          if (!cloudCategoriesInitializedRef.current) {
+            await syncAllCategoriesToFirestore(firebaseUser.uid, nextList);
+          } else {
+            await saveCategoryInFirestore(
+              firebaseUser.uid,
+              slugifyId(name, 'cat'),
+              name,
+              nextList.length - 1,
+            );
+          }
         } catch (error) {
           cloudWarning = `Saved locally. Firebase sync skipped: ${formatFirebaseErrorMessage(error)}`;
         }
@@ -608,6 +643,9 @@ export default function App() {
       let cloudWarning: string | undefined;
       if (firebaseUser) {
         try {
+          if (!cloudCategoriesInitializedRef.current) {
+            await syncAllCategoriesToFirestore(firebaseUser.uid, nextCategories);
+          }
           await deleteCategoryInFirestore(slugifyId(category, 'cat'));
           const reassigned = nextBooks.filter(
             (b, i) => managedBooks[i] && managedBooks[i].category !== b.category,
@@ -634,22 +672,27 @@ export default function App() {
         label,
         phone,
       };
+      const nextNumbers = [...contactInfo.phoneNumbers, entry];
       setContactInfo((prev) => ({
         ...prev,
-        phoneNumbers: [...prev.phoneNumbers, entry],
+        phoneNumbers: nextNumbers,
       }));
 
       let cloudWarning: string | undefined;
       if (firebaseUser) {
         try {
-          await saveContactNumberInFirestore(firebaseUser.uid, entry);
+          if (!cloudContactsInitializedRef.current) {
+            await syncAllContactNumbersToFirestore(firebaseUser.uid, nextNumbers);
+          } else {
+            await saveContactNumberInFirestore(firebaseUser.uid, entry);
+          }
         } catch (error) {
           cloudWarning = `Saved locally. Firebase sync skipped: ${formatFirebaseErrorMessage(error)}`;
         }
       }
       return { ok: true, message: `Added contact number ${phone} (${label}).`, cloudWarning };
     },
-    [firebaseUser, isAdmin],
+    [contactInfo.phoneNumbers, firebaseUser, isAdmin],
   );
 
   const handleAdminRemoveContactNumber = useCallback(
@@ -762,6 +805,29 @@ export default function App() {
     setSelectedAuthor('All');
   }, [isAdmin]);
 
+  const handleSyncAllToFirestore = useCallback(async (): Promise<AdminActionResult> => {
+    if (!isAdmin || !firebaseUser) {
+      return { ok: false, message: 'Sign in with an authorized admin account to sync.' };
+    }
+    try {
+      await syncFullPublisherDataToFirestore(firebaseUser.uid, {
+        categories,
+        contactInfo,
+        books: managedBooks,
+      });
+      return {
+        ok: true,
+        message: 'Synced all categories, contact details, phone numbers, and books to Firestore.',
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        message: 'Could not complete full Firestore sync.',
+        cloudWarning: formatFirebaseErrorMessage(error),
+      };
+    }
+  }, [isAdmin, firebaseUser, categories, contactInfo, managedBooks]);
+
   // --- Reader Interaction Handlers ---
 
   const handleToggleWishlist = useCallback(
@@ -833,16 +899,44 @@ export default function App() {
       fullName: string;
       email: string;
       password: string;
-    }): Promise<{ ok: boolean; error?: string }> => {
+    }): Promise<{ ok: boolean; error?: string; verificationEmailSent?: boolean }> => {
       try {
-        await registerWithFirebaseEmail({ fullName, email, password });
-        return { ok: true };
+        const result = await registerWithFirebaseEmail({ fullName, email, password });
+        setEmailVerified(Boolean(result.user.emailVerified));
+        return { ok: true, verificationEmailSent: result.verificationEmailSent };
       } catch (error) {
         return { ok: false, error: formatFirebaseErrorMessage(error) };
       }
     },
     [],
   );
+
+  const handleResendVerification = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    try {
+      await sendFirebaseVerificationEmail();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: formatFirebaseErrorMessage(error) };
+    }
+  }, []);
+
+  const handleRefreshVerification = useCallback(async (): Promise<{
+    ok: boolean;
+    verified?: boolean;
+    error?: string;
+  }> => {
+    try {
+      const updated = await refreshFirebaseAuthUser();
+      const verified = Boolean(updated?.emailVerified);
+      setEmailVerified(verified);
+      return { ok: true, verified };
+    } catch (error) {
+      return { ok: false, error: formatFirebaseErrorMessage(error) };
+    }
+  }, []);
 
   const handleLogin = useCallback(
     async ({
@@ -976,6 +1070,9 @@ export default function App() {
               onUpdateContactDetails={handleAdminUpdateContactDetails}
               onSaveBook={handleAdminSaveBook}
               onDeleteBook={handleAdminDeleteBook}
+              onSyncAllToFirestore={handleSyncAllToFirestore}
+              onResendVerification={handleResendVerification}
+              onRefreshVerification={handleRefreshVerification}
               onResetDefaults={handleAdminResetDefaults}
             />
           ) : (
@@ -1095,6 +1192,8 @@ export default function App() {
               onLogin={handleLogin}
               onGoogleLogin={handleGoogleLogin}
               onPasswordReset={handlePasswordReset}
+              onResendVerification={handleResendVerification}
+              onRefreshVerification={handleRefreshVerification}
               onSignOut={handleSignOut}
               onOpenAdmin={() => handleNavigate('admin')}
             />

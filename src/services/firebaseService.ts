@@ -2,6 +2,8 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
+  reload,
+  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
@@ -31,7 +33,15 @@ import {
   OperationType,
   trackAnalyticsEvent,
 } from '../firebase';
-import type { Book, BookEdition, BookReview, OrderReceipt } from '../types';
+import type {
+  Book,
+  BookEdition,
+  BookReview,
+  ContactNumber,
+  OrderReceipt,
+  SiteContactInfo,
+} from '../types';
+import { slugifyId } from '../utils/catalog';
 import { FIELD_LIMITS } from '../utils/validation';
 
 function clampString(value: string, maxLength: number): string {
@@ -99,7 +109,7 @@ export async function registerWithFirebaseEmail(payload: {
   fullName: string;
   email: string;
   password: string;
-}): Promise<User> {
+}): Promise<{ user: User; verificationEmailSent: boolean }> {
   const credential = await createUserWithEmailAndPassword(
     auth,
     payload.email.trim(),
@@ -107,13 +117,37 @@ export async function registerWithFirebaseEmail(payload: {
   );
   const safeName = clampString(payload.fullName, FIELD_LIMITS.fullNameMax);
   await updateProfile(credential.user, { displayName: safeName });
+
+  let verificationEmailSent = false;
+  try {
+    await sendEmailVerification(credential.user);
+    verificationEmailSent = true;
+  } catch {
+    // Allow account creation to finish even if verification email is throttled
+  }
+
   trackAnalyticsEvent('sign_up', { method: 'email' });
   try {
     await ensureUserProfileDoc(credential.user, safeName);
   } catch {
     // Allow auth session to stay active even if Firestore rules are not published yet
   }
-  return credential.user;
+  return { user: credential.user, verificationEmailSent };
+}
+
+export async function sendFirebaseVerificationEmail(): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('Please sign in first to request a verification email.');
+  }
+  await sendEmailVerification(auth.currentUser);
+}
+
+export async function refreshFirebaseAuthUser(): Promise<User | null> {
+  if (!auth.currentUser) return null;
+  await reload(auth.currentUser);
+  // Force-refresh ID token so Firestore security rules immediately observe email_verified == true
+  await auth.currentUser.getIdToken(true);
+  return auth.currentUser;
 }
 
 export async function loginWithFirebaseEmail(payload: {
@@ -140,6 +174,7 @@ export async function loginWithFirebaseEmail(payload: {
 }
 
 export async function loginWithFirebaseGoogle(): Promise<User> {
+  await setPersistence(auth, browserLocalPersistence);
   const credential = await signInWithPopup(auth, googleProvider);
   trackAnalyticsEvent('login', { method: 'google' });
   try {
@@ -425,17 +460,42 @@ export async function saveCategoryInFirestore(
   sortOrder: number,
 ): Promise<void> {
   const path = `categories/${categoryId}`;
+  const ref = doc(db, 'categories', categoryId);
   try {
-    await setDoc(doc(db, 'categories', categoryId), {
-      categoryId,
-      name: clampString(name, FIELD_LIMITS.categoryNameMax),
-      sortOrder: Math.min(500, Math.max(0, Math.round(sortOrder))),
-      updatedBy: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const existingSnap = await getDoc(ref);
+    if (!existingSnap.exists()) {
+      await setDoc(ref, {
+        categoryId,
+        name: clampString(name, FIELD_LIMITS.categoryNameMax),
+        sortOrder: Math.min(500, Math.max(0, Math.round(sortOrder))),
+        updatedBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(
+        ref,
+        {
+          name: clampString(name, FIELD_LIMITS.categoryNameMax),
+          sortOrder: Math.min(500, Math.max(0, Math.round(sortOrder))),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncAllCategoriesToFirestore(
+  uid: string,
+  categories: string[],
+): Promise<void> {
+  for (let index = 0; index < categories.length; index += 1) {
+    const name = categories[index];
+    await saveCategoryInFirestore(uid, slugifyId(name, 'cat'), name, index);
   }
 }
 
@@ -483,17 +543,41 @@ export async function saveContactNumberInFirestore(
   item: { id: string; label: string; phone: string },
 ): Promise<void> {
   const path = `contactNumbers/${item.id}`;
+  const ref = doc(db, 'contactNumbers', item.id);
   try {
-    await setDoc(doc(db, 'contactNumbers', item.id), {
-      numberId: item.id,
-      label: clampString(item.label, FIELD_LIMITS.contactLabelMax),
-      phone: clampString(item.phone, FIELD_LIMITS.contactPhoneMax),
-      updatedBy: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const existingSnap = await getDoc(ref);
+    if (!existingSnap.exists()) {
+      await setDoc(ref, {
+        numberId: item.id,
+        label: clampString(item.label, FIELD_LIMITS.contactLabelMax),
+        phone: clampString(item.phone, FIELD_LIMITS.contactPhoneMax),
+        updatedBy: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(
+        ref,
+        {
+          label: clampString(item.label, FIELD_LIMITS.contactLabelMax),
+          phone: clampString(item.phone, FIELD_LIMITS.contactPhoneMax),
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncAllContactNumbersToFirestore(
+  uid: string,
+  phoneNumbers: ContactNumber[],
+): Promise<void> {
+  for (const item of phoneNumbers) {
+    await saveContactNumberInFirestore(uid, item);
   }
 }
 
@@ -647,5 +731,24 @@ export async function deleteBookInFirestore(bookId: string): Promise<void> {
     await deleteDoc(doc(db, 'books', bookId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncFullPublisherDataToFirestore(
+  uid: string,
+  payload: {
+    categories: string[];
+    contactInfo: SiteContactInfo;
+    books: Book[];
+  },
+): Promise<void> {
+  await syncAllCategoriesToFirestore(uid, payload.categories);
+  await syncAllContactNumbersToFirestore(uid, payload.contactInfo.phoneNumbers);
+  await saveSiteContactSettingsInFirestore(uid, {
+    officeLocation: payload.contactInfo.officeLocation,
+    email: payload.contactInfo.email,
+  });
+  for (const book of payload.books) {
+    await saveBookInFirestore(uid, book);
   }
 }

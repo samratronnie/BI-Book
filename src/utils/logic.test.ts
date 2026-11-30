@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOOKS_CATALOG } from '../data/books';
+import { DEFAULT_CONTACT_INFO } from '../types';
 import {
   calculateRatingSummary,
   filterBooks,
@@ -271,4 +272,33 @@ test('isAuthorizedAdminEmail restricts admin panel access strictly to the two de
   assert.equal(isAuthorizedAdminEmail(''), false);
   assert.equal(isAuthorizedAdminEmail(null), false);
   assert.equal(isAuthorizedAdminEmail(undefined), false);
+});
+
+test('DEFAULT_CONTACT_INFO includes the official phone number and publisher email', () => {
+  assert.equal(DEFAULT_CONTACT_INFO.email, 'bibookpresspublication@gmail.com');
+  assert.equal(
+    DEFAULT_CONTACT_INFO.phoneNumbers.some((entry) => entry.phone === '+91 70011 27572'),
+    true,
+  );
+});
+
+test('all seeded BOOKS_CATALOG entries satisfy Firestore schema and rules constraints', () => {
+  for (const book of BOOKS_CATALOG) {
+    assert.match(book.id, /^[a-zA-Z0-9_-]{1,64}$/);
+    assert.match(book.slug, /^[a-z0-9-]{2,120}$/);
+    assert.ok(book.coverImage.length <= 300);
+    const result = validateBookEditor({
+      title: book.title,
+      author: book.author,
+      category: book.category,
+      price: book.price,
+      isbn: book.isbn,
+      releaseDate: book.releaseDate,
+      publisher: book.publisher,
+      pages: book.pages,
+      shortDescription: book.shortDescription,
+      fullDescriptionText: formatParagraphs(book.fullDescription),
+    });
+    assert.equal(result.valid, true, `Book "${book.title}" failed validation: ${JSON.stringify(result.errors)}`);
+  }
 });

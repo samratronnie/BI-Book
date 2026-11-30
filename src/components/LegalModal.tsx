@@ -65,7 +65,7 @@ export function LegalModal({ doc, onClose }: LegalModalProps) {
               </h3>
               <p>
                 You may update or remove saved items at any time or contact our Kolkata office at{' '}
-                <strong className="text-slate-900">contact@bibook.com</strong> regarding your data.
+                <strong className="text-slate-900">bibookpresspublication@gmail.com</strong> regarding your data.
               </p>
             </>
           ) : (
@@ -90,7 +90,7 @@ export function LegalModal({ doc, onClose }: LegalModalProps) {
               <p>
                 Print editions ship from our Kolkata fulfillment center within 2–4 business days.
                 Damaged or misprinted copies may be replaced free of charge within 14 days of
-                delivery by contacting <strong className="text-slate-900">contact@bibook.com</strong>.
+                delivery by contacting <strong className="text-slate-900">bibookpresspublication@gmail.com</strong>.
               </p>
             </>
           )}
