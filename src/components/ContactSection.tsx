@@ -2,12 +2,20 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, Mail, MapPin, Phone } from 'lucide-react';
 import { DEFAULT_CONTACT_INFO, type ContactSubmission, type SiteContactInfo } from '../types';
 import { validateContact } from '../utils/validation';
+import { buildContactMailtoUrl } from '../utils/contactMail';
+
+export interface ContactSubmitResult {
+  emailSent: boolean;
+  fallbackReason?: string;
+}
 
 interface ContactSectionProps {
   contactInfo?: SiteContactInfo;
   defaultName?: string;
   defaultEmail?: string;
-  onSubmitInquiry?: (submission: ContactSubmission) => Promise<void> | void;
+  onSubmitInquiry?: (
+    submission: ContactSubmission,
+  ) => Promise<ContactSubmitResult> | ContactSubmitResult | void;
 }
 
 export function ContactSection({
@@ -25,6 +33,7 @@ export function ContactSection({
     Partial<Record<'fullName' | 'email' | 'subject' | 'message', string>>
   >({});
   const [submission, setSubmission] = useState<ContactSubmission | null>(null);
+  const [deliveryStatus, setDeliveryStatus] = useState<ContactSubmitResult | null>(null);
 
   useEffect(() => {
     if (defaultName && !fullName) setFullName(defaultName);
@@ -58,9 +67,12 @@ export function ContactSection({
 
     setErrors({});
     setSubmitting(true);
-    await onSubmitInquiry?.(record);
+    const result = await onSubmitInquiry?.(record);
     setSubmitting(false);
     setSubmission(record);
+    setDeliveryStatus(
+      result && typeof result === 'object' ? result : { emailSent: false },
+    );
     setSubject('');
     setMessage('');
   };
@@ -147,15 +159,36 @@ export function ContactSection({
                   <div className="flex items-center gap-3 text-emerald-700">
                     <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
                     <h3 className="font-serif text-2xl font-semibold text-slate-900">
-                      Message Received
+                      {deliveryStatus?.emailSent ? 'Email Sent' : 'Inquiry Logged'}
                     </h3>
                   </div>
                   <p className="mt-3 text-sm leading-relaxed text-slate-600">
-                    Thank you, <strong className="text-slate-900">{submission.fullName}</strong>.
-                    Your inquiry regarding{' '}
-                    <strong className="text-slate-900">{submission.subject}</strong> has been
-                    logged by our Kolkata desk.
+                    {deliveryStatus?.emailSent ? (
+                      <>
+                        Thank you, <strong className="text-slate-900">{submission.fullName}</strong>.
+                        Your message regarding{' '}
+                        <strong className="text-slate-900">{submission.subject}</strong> has been
+                        emailed to <strong className="text-slate-900">{contactInfo.email}</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Thank you, <strong className="text-slate-900">{submission.fullName}</strong>.
+                        Your inquiry regarding{' '}
+                        <strong className="text-slate-900">{submission.subject}</strong> received
+                        reference{' '}
+                        <span className="font-mono font-semibold text-slate-900">
+                          {submission.referenceId}
+                        </span>
+                        . Direct mailbox delivery is currently unavailable on the server, so click
+                        below to send it straight to{' '}
+                        <strong className="text-slate-900">{contactInfo.email}</strong> from your
+                        email app.
+                      </>
+                    )}
                   </p>
+                  {deliveryStatus?.fallbackReason && !deliveryStatus.emailSent && (
+                    <p className="mt-2 text-xs text-amber-800">{deliveryStatus.fallbackReason}</p>
+                  )}
                   <dl className="mt-6 grid grid-cols-1 gap-4 rounded-md border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
                     <div>
                       <dt className="text-xs text-slate-500">Reference Number</dt>
@@ -168,13 +201,26 @@ export function ContactSection({
                       <dd className="mt-0.5 font-medium text-slate-900">{submission.email}</dd>
                     </div>
                   </dl>
-                  <button
-                    type="button"
-                    onClick={() => setSubmission(null)}
-                    className="mt-6 rounded-md bg-[#0F172A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] focus-visible:ring-offset-2"
-                  >
-                    Send Another Message
-                  </button>
+                  <div className="mt-6 flex flex-wrap items-center gap-3">
+                    {!deliveryStatus?.emailSent && (
+                      <a
+                        href={buildContactMailtoUrl(contactInfo.email, submission)}
+                        className="inline-flex h-11 items-center justify-center rounded-md bg-[#D4A017] px-5 text-sm font-semibold text-[#0F172A] hover:bg-[#e5b530] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] focus-visible:ring-offset-2"
+                      >
+                        Email {contactInfo.email}
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSubmission(null);
+                        setDeliveryStatus(null);
+                      }}
+                      className="inline-flex h-11 items-center justify-center rounded-md bg-[#0F172A] px-5 text-sm font-semibold text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] focus-visible:ring-offset-2"
+                    >
+                      Send Another Message
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} noValidate className="space-y-4">

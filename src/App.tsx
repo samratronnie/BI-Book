@@ -62,7 +62,7 @@ import { AuthSection } from './components/AuthSection';
 import { BookDetailPage } from './components/BookDetailPage';
 import { BookSearchSection } from './components/BookSearchSection';
 import { CheckoutModal, type OrderSubmitPayload } from './components/CheckoutModal';
-import { ContactSection } from './components/ContactSection';
+import { ContactSection, type ContactSubmitResult } from './components/ContactSection';
 import { Footer, type LegalDocType } from './components/Footer';
 import { Header, type NavTarget } from './components/Header';
 import { HeroSection } from './components/HeroSection';
@@ -199,10 +199,12 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Subscribe to public Firestore collections (reviews, categories, contact numbers, site settings, books)
-  // as soon as auth state has resolved so both signed-in and public storefront readers stay in sync.
+  // Attach Firestore catalog & CMS listeners only after auth is ready and a user is authenticated
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !firebaseUser) {
+      setCloudReviewsByBook({});
+      return;
+    }
 
     const unsubReviews = subscribePublicReviews(
       (grouped) => setCloudReviewsByBook(grouped),
@@ -278,6 +280,10 @@ export default function App() {
                 format: cb.format || existing?.format || 'Hardcover & E-Book',
                 language: cb.language || existing?.language || 'English',
                 coverImage: cb.coverImage ?? existing?.coverImage ?? '',
+                galleryImages:
+                  cb.galleryImages && cb.galleryImages.length > 0
+                    ? cb.galleryImages
+                    : existing?.galleryImages ?? [],
                 shortDescription: cb.shortDescription || existing?.shortDescription || '',
                 fullDescription:
                   cb.fullDescription && cb.fullDescription.length > 0
@@ -303,7 +309,7 @@ export default function App() {
       unsubSiteSettings();
       unsubCatalogBooks();
     };
-  }, [authReady]);
+  }, [authReady, firebaseUser]);
 
   // Attach user-scoped Firestore listeners ONLY when auth is ready and user is authenticated
   useEffect(() => {
@@ -1016,7 +1022,7 @@ export default function App() {
   );
 
   const handleContactSubmit = useCallback(
-    async (submission: ContactSubmission) => {
+    async (submission: ContactSubmission): Promise<ContactSubmitResult> => {
       if (firebaseUser) {
         try {
           await saveContactMessageInFirestore(firebaseUser.uid, {
@@ -1029,6 +1035,42 @@ export default function App() {
         } catch {
           // Structured error logged via handleFirestoreError
         }
+      }
+
+      try {
+        const response = await fetch('/api/contact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            referenceId: submission.referenceId,
+            fullName: submission.fullName,
+            email: submission.email,
+            subject: submission.subject,
+            message: submission.message,
+          }),
+        });
+        const contentType = response.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          return { emailSent: false };
+        }
+        const data = (await response.json()) as {
+          ok?: boolean;
+          emailSent?: boolean;
+          code?: string;
+          error?: string;
+        };
+        if (response.ok && data.emailSent) {
+          return { emailSent: true };
+        }
+        if (data.code === 'SMTP_NOT_CONFIGURED') {
+          return { emailSent: false };
+        }
+        return {
+          emailSent: false,
+          fallbackReason: data.error,
+        };
+      } catch {
+        return { emailSent: false };
       }
     },
     [firebaseUser],

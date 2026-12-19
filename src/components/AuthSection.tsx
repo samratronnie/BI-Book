@@ -187,7 +187,7 @@ export function AuthSection({
     if (res.ok) {
       setVerifyNotice({
         type: 'ok',
-        text: `Verification email sent to ${session?.email}. Check your inbox and spam folder.`,
+        text: `Verification email requested for ${session?.email} from noreply@bi-book-b45c1.firebaseapp.com. Check your Inbox, Spam, and Promotions folders.`,
       });
     } else {
       setVerifyNotice({
@@ -240,9 +240,10 @@ export function AuthSection({
       });
       return;
     }
+    const targetEmail = forgotEmail.trim();
     setForgotStatus({
       type: 'ok',
-      text: `Password reset link sent to ${forgotEmail.trim()}. Check your inbox.`,
+      text: `If an Email/Password account exists for ${targetEmail}, Firebase sent a reset link from noreply@bi-book-b45c1.firebaseapp.com. Check Inbox, Spam, and Promotions. If you sign in with Google or haven't registered yet, use Sign Up or Continue with Google.`,
     });
     setForgotEmail('');
   };
@@ -623,7 +624,13 @@ export function AuthSection({
                   <button
                     type="button"
                     onClick={() => {
-                      setShowForgot((prev) => !prev);
+                      setShowForgot((prev) => {
+                        const next = !prev;
+                        if (next && !forgotEmail.trim() && signInEmail.trim()) {
+                          setForgotEmail(signInEmail.trim());
+                        }
+                        return next;
+                      });
                       setForgotStatus(null);
                     }}
                     aria-expanded={showForgot}

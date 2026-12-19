@@ -45,6 +45,16 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
+    function isValidBookPhoto(val) {
+      return val is string
+        && val.size() <= 350000
+        && (
+          val == ''
+          || val.matches('^(/assets/|/src/assets/|https://).*')
+          || val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
     // --- Entity Validation Blueprints (synced with firebase-blueprint.json) ---
 
     function isValidUserProfile(data, expectedUid) {
@@ -125,6 +135,7 @@ service cloud.firestore {
           'format',
           'language',
           'coverImage',
+          'galleryImages',
           'shortDescription',
           'fullDescription',
           'chapters',
@@ -148,6 +159,7 @@ service cloud.firestore {
           'format',
           'language',
           'coverImage',
+          'galleryImages',
           'shortDescription',
           'fullDescription',
           'chapters',
@@ -173,7 +185,11 @@ service cloud.firestore {
         && data.pages is int && data.pages >= 1 && data.pages <= 5000
         && isValidString(data.format, 2, 60)
         && isValidString(data.language, 2, 40)
-        && isValidString(data.coverImage, 0, 300)
+        && isValidBookPhoto(data.coverImage)
+        && data.galleryImages is list
+        && data.galleryImages.size() <= 2
+        && (data.galleryImages.size() < 1 || isValidBookPhoto(data.galleryImages[0]))
+        && (data.galleryImages.size() < 2 || isValidBookPhoto(data.galleryImages[1]))
         && isValidString(data.shortDescription, 10, 600)
         && data.fullDescription is list
         && data.fullDescription.size() >= 1 && data.fullDescription.size() <= 12
@@ -462,6 +478,7 @@ service cloud.firestore {
           'format',
           'language',
           'coverImage',
+          'galleryImages',
           'shortDescription',
           'fullDescription',
           'chapters',

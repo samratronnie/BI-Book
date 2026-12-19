@@ -3,6 +3,7 @@ import { ArrowLeft, Bookmark, Check, ShoppingBag, Star } from 'lucide-react';
 import type { Book, BookReview } from '../types';
 import { formatPrice } from '../utils/catalog';
 import { validateReview } from '../utils/validation';
+import { getBookPhotos } from '../utils/bookMedia';
 import { BookCover } from './BookCover';
 import { StarRating } from './StarRating';
 
@@ -51,9 +52,14 @@ export function BookDetailPage({
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [reviewFormError, setReviewFormError] = useState<string | null>(null);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+
+  const photos = getBookPhotos(book);
+  const activePhotoSrc = photos[activePhotoIndex] ?? book.coverImage;
 
   useEffect(() => {
     setActiveTab('description');
+    setActivePhotoIndex(0);
     setReviewErrors({});
     setReviewSubmitted(false);
     setReviewFormError(null);
@@ -126,7 +132,7 @@ export function BookDetailPage({
             <div className="sticky top-24 rounded-lg border border-slate-200 bg-slate-50 p-6 sm:p-10">
               <div className="mx-auto max-w-[340px]">
                 <BookCover
-                  src={book.coverImage}
+                  src={activePhotoSrc}
                   title={book.title}
                   author={book.author}
                   category={book.category}
@@ -134,6 +140,37 @@ export function BookDetailPage({
                   className="shadow-md"
                 />
               </div>
+              {photos.length > 1 && (
+                <div
+                  role="group"
+                  aria-label="Book photos"
+                  className="mt-4 flex items-center justify-center gap-3"
+                >
+                  {photos.map((photoSrc, idx) => {
+                    const isActive = idx === activePhotoIndex;
+                    return (
+                      <button
+                        key={`${book.id}-photo-${idx}`}
+                        type="button"
+                        onClick={() => setActivePhotoIndex(idx)}
+                        aria-pressed={isActive}
+                        aria-label={`View photo ${idx + 1} of ${book.title}`}
+                        className={`relative h-16 w-12 overflow-hidden rounded-sm border-2 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] ${
+                          isActive
+                            ? 'border-[#D4A017] ring-1 ring-[#D4A017]'
+                            : 'border-slate-300 opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        <img
+                          src={photoSrc}
+                          alt={`${book.title} photo ${idx + 1}`}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <div className="mt-6 flex items-center justify-center gap-3 border-t border-slate-200 pt-4 text-xs text-slate-500">
                 <span>{book.format}</span>
                 <span aria-hidden="true">·</span>

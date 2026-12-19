@@ -63,6 +63,7 @@ export interface Book {
   format: string;
   language: string;
   coverImage: string;
+  galleryImages?: string[];
   shortDescription: string;
   fullDescription: string[];
   chapters: string[];

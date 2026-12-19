@@ -42,6 +42,7 @@ import type {
   SiteContactInfo,
 } from '../types';
 import { slugifyId } from '../utils/catalog';
+import { getBookPhotos, isSafeBookPhotoSrc, MAX_BOOK_PHOTOS, MAX_PHOTO_SRC_LENGTH } from '../utils/bookMedia';
 import { FIELD_LIMITS } from '../utils/validation';
 
 function clampString(value: string, maxLength: number): string {
@@ -662,6 +663,12 @@ export function subscribeCatalogBooks(
           format: String(data.format ?? 'Hardcover & E-Book'),
           language: String(data.language ?? 'English'),
           coverImage: String(data.coverImage ?? ''),
+          galleryImages: Array.isArray(data.galleryImages)
+            ? data.galleryImages
+                .map(String)
+                .filter((src) => isSafeBookPhotoSrc(src))
+                .slice(0, MAX_BOOK_PHOTOS)
+            : [],
           shortDescription: String(data.shortDescription ?? ''),
           fullDescription: Array.isArray(data.fullDescription)
             ? data.fullDescription.map(String)
@@ -693,6 +700,9 @@ export async function saveBookInFirestore(uid: string, book: Book): Promise<void
     .filter(Boolean)
     .slice(0, FIELD_LIMITS.chaptersMaxItems);
 
+  const safePhotos = getBookPhotos(book).slice(0, MAX_BOOK_PHOTOS);
+  const safeCover = safePhotos[0] ?? (isSafeBookPhotoSrc(book.coverImage) ? book.coverImage : '');
+
   try {
     await setDoc(doc(db, 'books', book.id), {
       bookId: book.id,
@@ -710,7 +720,8 @@ export async function saveBookInFirestore(uid: string, book: Book): Promise<void
       pages: Math.min(5000, Math.max(1, Math.round(book.pages))),
       format: clampString(book.format, FIELD_LIMITS.bookFormatMax),
       language: clampString(book.language, FIELD_LIMITS.bookLanguageMax),
-      coverImage: clampString(book.coverImage, 300),
+      coverImage: safeCover.slice(0, MAX_PHOTO_SRC_LENGTH),
+      galleryImages: safePhotos,
       shortDescription: clampString(book.shortDescription, FIELD_LIMITS.shortDescriptionMax),
       fullDescription:
         safeParagraphs.length > 0

@@ -85,5 +85,7 @@ test('Dirty Dozen and Admin RBAC security gates are enforced across all collecti
   assert.ok(rules.includes('isValidString(data.comment, 8, 1000)'));
   assert.ok(rules.includes('data.fullDescription.size() >= 1 && data.fullDescription.size() <= 12'));
   assert.ok(rules.includes('data.chapters.size() <= 20'));
+  assert.ok(rules.includes('data.galleryImages.size() <= 2'));
+  assert.ok(rules.includes('isValidBookPhoto(data.coverImage)'));
   assert.ok(rules.includes('data.rating >= 1 && data.rating <= 5'));
 });

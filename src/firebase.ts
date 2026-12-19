@@ -154,12 +154,20 @@ export function formatFirebaseErrorMessage(error: unknown): string {
   if (code === 'auth/account-exists-with-different-credential') {
     return 'An account already exists with this email using another sign-in method. Try signing in with email/password or Google.';
   }
-  if (code === 'auth/unauthorized-domain') {
+  if (code === 'auth/unauthorized-domain' || code === 'auth/unauthorized-continue-uri') {
     const host =
       typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '';
+    const extraWww =
+      host &&
+      !host.startsWith('www.') &&
+      host !== 'localhost' &&
+      !host.includes('.run.app') &&
+      !host.includes('.firebaseapp.com')
+        ? ` (and www.${host} if used)`
+        : '';
     return host
-      ? `Domain "${host}" is not authorized yet in Firebase. Open Firebase Console (bi-book-b45c1) → Authentication → Settings → Authorized domains → Add domain, and add: ${host}`
-      : 'Add this preview domain to Firebase Console → Authentication → Settings → Authorized domains.';
+      ? `Google Sign-In/Sign-Up is blocked because "${host}" is not authorized yet in Firebase. Open Firebase Console (bi-book-b45c1) → Authentication → Settings → Authorized domains → Add domain, and add: ${host}${extraWww}`
+      : 'Add this domain to Firebase Console (bi-book-b45c1) → Authentication → Settings → Authorized domains.';
   }
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts. Please wait a moment and try again.';

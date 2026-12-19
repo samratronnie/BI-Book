@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BookOpen } from 'lucide-react';
+import { isSafeBookPhotoSrc } from '../utils/bookMedia';
 
 interface BookCoverProps {
   src: string;
@@ -20,11 +21,17 @@ export function BookCover({
 }: BookCoverProps) {
   const [hasError, setHasError] = useState(false);
 
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
+  const showImage = Boolean(src) && isSafeBookPhotoSrc(src) && !hasError;
+
   return (
     <div
       className={`relative aspect-[3/4] w-full overflow-hidden rounded-sm bg-slate-900 shadow-sm ${className}`}
     >
-      {!hasError ? (
+      {showImage ? (
         <>
           <img
             src={src}

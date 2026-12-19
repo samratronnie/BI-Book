@@ -244,7 +244,12 @@
         },
         "coverImage": {
           "type": "string",
-          "maxLength": 300
+          "maxLength": 350000
+        },
+        "galleryImages": {
+          "type": "array",
+          "description": "Up to 2 uploaded book photo URLs or compressed JPEG/PNG/WebP data URIs.",
+          "maxItems": 2
         },
         "shortDescription": {
           "type": "string",
@@ -286,6 +291,7 @@
         "format",
         "language",
         "coverImage",
+        "galleryImages",
         "shortDescription",
         "fullDescription",
         "chapters",

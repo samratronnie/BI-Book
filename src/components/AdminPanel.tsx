@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -6,15 +6,25 @@ import {
   CloudUpload,
   ExternalLink,
   FolderKanban,
+  ImagePlus,
   MailCheck,
   Phone,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  Star,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import type { ActiveSession, Book, ContactNumber, SiteContactInfo } from '../types';
+import {
+  compressBookPhotoToDataUrl,
+  enforcePhotoSlotLimit,
+  getBookPhotos,
+  MAX_BOOK_PHOTOS,
+  validatePhotoFile,
+} from '../utils/bookMedia';
 import {
   formatParagraphs,
   formatPrice,
@@ -77,12 +87,14 @@ interface BookDraft {
   format: string;
   language: string;
   coverImage: string;
+  galleryImages: string[];
   shortDescription: string;
   fullDescriptionText: string;
   chaptersText: string;
 }
 
 function bookToDraft(book: Book): BookDraft {
+  const photos = getBookPhotos(book);
   return {
     id: book.id,
     slug: book.slug,
@@ -99,7 +111,8 @@ function bookToDraft(book: Book): BookDraft {
     pages: String(book.pages),
     format: book.format,
     language: book.language,
-    coverImage: book.coverImage,
+    coverImage: photos[0] ?? book.coverImage,
+    galleryImages: photos,
     shortDescription: book.shortDescription,
     fullDescriptionText: formatParagraphs(book.fullDescription),
     chaptersText: book.chapters.join('\n'),
@@ -128,6 +141,7 @@ function createEmptyBookDraft(defaultCategory: string): BookDraft {
     format: 'Hardcover & E-Book',
     language: 'English',
     coverImage: '',
+    galleryImages: [],
     shortDescription: '',
     fullDescriptionText: '',
     chaptersText: '',
@@ -197,6 +211,9 @@ export function AdminPanel({
   const [bookErrors, setBookErrors] = useState<Partial<Record<BookEditorField, string>>>({});
   const [bookSubmitting, setBookSubmitting] = useState(false);
   const [confirmingDeleteBook, setConfirmingDeleteBook] = useState(false);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedBookObj = useMemo(
     () => (selectedBookId === 'new' ? null : books.find((b) => b.id === selectedBookId) ?? null),
@@ -242,6 +259,7 @@ export function AdminPanel({
     setSelectedBookId(book.id);
     setBookDraft(bookToDraft(book));
     setBookErrors({});
+    setPhotoError(null);
     setConfirmingDeleteBook(false);
     setStatusNotice(null);
   };
@@ -250,8 +268,89 @@ export function AdminPanel({
     setSelectedBookId('new');
     setBookDraft(createEmptyBookDraft(categories[0] ?? 'Fiction'));
     setBookErrors({});
+    setPhotoError(null);
     setConfirmingDeleteBook(false);
     setStatusNotice(null);
+  };
+
+  const handleBookPhotoFilesChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const fileList = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = '';
+    if (fileList.length === 0) return;
+
+    setPhotoError(null);
+    const currentPhotos = bookDraft.galleryImages.slice(0, MAX_BOOK_PHOTOS);
+    const limitCheck = enforcePhotoSlotLimit(currentPhotos.length, fileList.length);
+    if (limitCheck.allowed === 0) {
+      setPhotoError(limitCheck.error ?? `Only ${MAX_BOOK_PHOTOS} photos are permitted per book.`);
+      return;
+    }
+
+    const filesToProcess = fileList.slice(0, limitCheck.allowed);
+    const errors: string[] = [];
+    if (limitCheck.error) {
+      errors.push(limitCheck.error);
+    }
+
+    setPhotoUploading(true);
+    const uploaded: string[] = [];
+    for (const file of filesToProcess) {
+      const check = validatePhotoFile(file);
+      if (!check.ok) {
+        errors.push(`${file.name}: ${check.error}`);
+        continue;
+      }
+      try {
+        const compressed = await compressBookPhotoToDataUrl(file);
+        uploaded.push(compressed);
+      } catch (err) {
+        errors.push(
+          `${file.name}: ${err instanceof Error ? err.message : 'Unable to process photo.'}`,
+        );
+      }
+    }
+    setPhotoUploading(false);
+
+    if (uploaded.length > 0) {
+      setBookDraft((prev) => {
+        const nextPhotos = [...prev.galleryImages, ...uploaded].slice(0, MAX_BOOK_PHOTOS);
+        return {
+          ...prev,
+          galleryImages: nextPhotos,
+          coverImage: nextPhotos[0] ?? '',
+        };
+      });
+    }
+    if (errors.length > 0) {
+      setPhotoError(errors.join(' '));
+    }
+  };
+
+  const handleRemoveBookPhoto = (index: number) => {
+    setPhotoError(null);
+    setBookDraft((prev) => {
+      const nextPhotos = prev.galleryImages.filter((_, idx) => idx !== index);
+      return {
+        ...prev,
+        galleryImages: nextPhotos,
+        coverImage: nextPhotos[0] ?? '',
+      };
+    });
+  };
+
+  const handlePromotePhotoToCover = (index: number) => {
+    if (index <= 0) return;
+    setBookDraft((prev) => {
+      const selected = prev.galleryImages[index];
+      if (!selected) return prev;
+      const others = prev.galleryImages.filter((_, idx) => idx !== index);
+      const nextPhotos = [selected, ...others].slice(0, MAX_BOOK_PHOTOS);
+      return {
+        ...prev,
+        galleryImages: nextPhotos,
+        coverImage: nextPhotos[0] ?? '',
+      };
+    });
   };
 
   // --- Handlers: Categories ---
@@ -399,7 +498,8 @@ export function AdminPanel({
       pages: Math.round(parsedPages),
       format: bookDraft.format.trim() || 'Hardcover & E-Book',
       language: bookDraft.language.trim() || 'English',
-      coverImage: bookDraft.coverImage.trim(),
+      coverImage: bookDraft.galleryImages[0] ?? bookDraft.coverImage.trim(),
+      galleryImages: bookDraft.galleryImages.slice(0, MAX_BOOK_PHOTOS),
       shortDescription: bookDraft.shortDescription.trim(),
       fullDescription: parseParagraphs(
         bookDraft.fullDescriptionText,
@@ -442,7 +542,7 @@ export function AdminPanel({
       ? 'Categories'
       : activeTab === 'contact'
         ? 'Contact Us Numbers'
-        : 'Book Descriptions';
+        : 'Books & Publish';
 
   return (
     <section aria-label="BI Book Admin Console" className="min-h-[calc(100vh-4rem)] bg-slate-50">
@@ -550,7 +650,7 @@ export function AdminPanel({
                   <span className="inline-flex items-center gap-1.5 lg:gap-2.5">
                     <BookOpen className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
                     <span className="lg:hidden">Books</span>
-                    <span className="hidden lg:inline">Book Descriptions</span>
+                    <span className="hidden lg:inline">Books &amp; Publish</span>
                   </span>
                   <span
                     className={`font-mono text-xs tabular-nums ${
@@ -1066,17 +1166,17 @@ export function AdminPanel({
                 <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 py-5">
                   <div>
                     <h2 className="font-serif text-xl font-semibold text-slate-900">
-                      Manage Book Descriptions &amp; Catalog
+                      Add &amp; Publish Books
                     </h2>
                     <p className="mt-1 text-sm text-slate-600">
-                      Select any title to update its short summary, full description paragraphs,
-                      chapters, or catalog details.
+                      Publish new titles or edit existing book details, short descriptions, and up
+                      to 2 uploaded photos.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleStartNewBook}
-                    className="inline-flex h-10 items-center gap-2 rounded-md bg-[#0F172A] px-4 text-sm font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]"
+                    className="inline-flex h-10 items-center gap-2 rounded-md bg-[#D4A017] px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#e5b530] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]"
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
                     Add New Book
@@ -1211,6 +1311,133 @@ export function AdminPanel({
                     </div>
 
                     <form onSubmit={handleSaveBookSubmit} noValidate className="mt-5 space-y-5">
+                      {/* Book Photos Upload (Strictly max 2 photos permitted) */}
+                      <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-medium text-slate-900">
+                              Book Photos (Max 2 Permitted)
+                            </p>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                              Upload JPG, PNG, or WebP images. Photo 1 appears as the main front
+                              cover across the storefront.
+                            </p>
+                          </div>
+                          <span
+                            data-testid="book-photo-count"
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              bookDraft.galleryImages.length >= MAX_BOOK_PHOTOS
+                                ? 'text-amber-800'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            {bookDraft.galleryImages.length} / {MAX_BOOK_PHOTOS} photos
+                          </span>
+                        </div>
+
+                        <input
+                          ref={photoInputRef}
+                          id="admin-book-photos-input"
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          multiple
+                          onChange={handleBookPhotoFilesChange}
+                          className="sr-only"
+                        />
+
+                        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                          {[0, 1].map((slotIndex) => {
+                            const photoSrc = bookDraft.galleryImages[slotIndex];
+                            const slotLabel =
+                              slotIndex === 0 ? 'Photo 1 · Front Cover' : 'Photo 2 · Back / Preview';
+                            if (photoSrc) {
+                              return (
+                                <div
+                                  key={`photo-slot-${slotIndex}`}
+                                  className="flex items-start gap-3 rounded-md border border-slate-200 bg-white p-3"
+                                >
+                                  <div className="aspect-[3/4] w-20 shrink-0 overflow-hidden rounded-sm border border-slate-200 bg-slate-100">
+                                    <img
+                                      src={photoSrc}
+                                      alt={`${bookDraft.title || 'Book'} ${slotLabel}`}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                                    <p className="text-xs font-semibold text-slate-900">
+                                      {slotLabel}
+                                    </p>
+                                    {slotIndex === 1 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePromotePhotoToCover(slotIndex)}
+                                        className="inline-flex w-fit items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-[#0F172A] hover:text-[#0F172A]"
+                                      >
+                                        <Star className="h-3 w-3" aria-hidden="true" />
+                                        Set as Cover
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveBookPhoto(slotIndex)}
+                                      aria-label={`Remove photo ${slotIndex + 1}`}
+                                      className="inline-flex w-fit items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                                    >
+                                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                      Remove
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <button
+                                key={`photo-empty-${slotIndex}`}
+                                type="button"
+                                disabled={photoUploading}
+                                onClick={() => photoInputRef.current?.click()}
+                                className="flex min-h-[116px] flex-col items-center justify-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-white px-4 py-4 text-center text-xs text-slate-600 transition-colors hover:border-[#0F172A] hover:text-[#0F172A] disabled:opacity-60"
+                              >
+                                <ImagePlus className="h-5 w-5 text-slate-400" aria-hidden="true" />
+                                <span className="font-semibold text-slate-800">{slotLabel}</span>
+                                <span>
+                                  {photoUploading ? 'Processing photo...' : 'Click to upload image'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              photoUploading || bookDraft.galleryImages.length >= MAX_BOOK_PHOTOS
+                            }
+                            onClick={() => photoInputRef.current?.click()}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                            {bookDraft.galleryImages.length >= MAX_BOOK_PHOTOS
+                              ? '2 Photo Limit Reached'
+                              : photoUploading
+                                ? 'Uploading...'
+                                : 'Upload Photo'}
+                          </button>
+                          <p className="text-[11px] text-slate-500">
+                            Automatically resized &amp; compressed for fast loading and Firestore
+                            sync.
+                          </p>
+                        </div>
+
+                        {photoError && (
+                          <p role="alert" className="mt-2.5 text-xs font-medium text-red-700">
+                            {photoError}
+                          </p>
+                        )}
+                      </div>
+
                       {/* Prominent Description Fields */}
                       <div>
                         <div className="flex items-baseline justify-between gap-2">
@@ -1241,19 +1468,37 @@ export function AdminPanel({
                       </div>
 
                       <div>
-                        <label
-                          htmlFor="admin-book-full-desc"
-                          className="block text-sm font-medium text-slate-800"
-                        >
-                          Full Book Description (Overview Paragraphs)
-                        </label>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor="admin-book-full-desc"
+                            className="block text-sm font-medium text-slate-800"
+                          >
+                            Full Book Description (Overview Paragraphs)
+                          </label>
+                          {bookDraft.shortDescription.trim().length >=
+                            FIELD_LIMITS.fullDescriptionParagraphMin &&
+                            !bookDraft.fullDescriptionText.trim() && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBookDraft((prev) => ({
+                                    ...prev,
+                                    fullDescriptionText: prev.shortDescription.trim(),
+                                  }))
+                                }
+                                className="text-xs font-medium text-amber-800 hover:underline"
+                              >
+                                Use Short Description
+                              </button>
+                            )}
+                        </div>
                         <p className="mt-0.5 text-xs text-slate-500">
                           Separate paragraphs with a blank line. Displayed inside the Description
                           tab.
                         </p>
                         <textarea
                           id="admin-book-full-desc"
-                          rows={6}
+                          rows={5}
                           value={bookDraft.fullDescriptionText}
                           onChange={(e) =>
                             setBookDraft((prev) => ({
