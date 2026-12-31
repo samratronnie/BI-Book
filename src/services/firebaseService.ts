@@ -17,13 +17,16 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   where,
+  writeBatch,
   type Timestamp,
   type Unsubscribe,
+  type WriteBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -41,9 +44,24 @@ import type {
   OrderReceipt,
   SiteContactInfo,
 } from '../types';
-import { slugifyId } from '../utils/catalog';
+import { chunkArray, slugifyId, stripLegacyDummyBooks } from '../utils/catalog';
 import { getBookPhotos, isSafeBookPhotoSrc, MAX_BOOK_PHOTOS, MAX_PHOTO_SRC_LENGTH } from '../utils/bookMedia';
 import { FIELD_LIMITS } from '../utils/validation';
+
+const FIRESTORE_BATCH_LIMIT = 400;
+
+async function commitBatchedOperations(
+  operations: Array<(batch: WriteBatch) => void>,
+): Promise<void> {
+  const chunks = chunkArray(operations, FIRESTORE_BATCH_LIMIT);
+  for (const chunk of chunks) {
+    const batch = writeBatch(db);
+    for (const apply of chunk) {
+      apply(batch);
+    }
+    await batch.commit();
+  }
+}
 
 function clampString(value: string, maxLength: number): string {
   return value.trim().slice(0, maxLength);
@@ -494,9 +512,42 @@ export async function syncAllCategoriesToFirestore(
   uid: string,
   categories: string[],
 ): Promise<void> {
-  for (let index = 0; index < categories.length; index += 1) {
-    const name = categories[index];
-    await saveCategoryInFirestore(uid, slugifyId(name, 'cat'), name, index);
+  const path = 'categories';
+  try {
+    const existingSnap = await getDocs(collection(db, 'categories'));
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const operations = categories.map((name, index) => {
+      const categoryId = slugifyId(name, 'cat');
+      const ref = doc(db, 'categories', categoryId);
+      const clampedName = clampString(name, FIELD_LIMITS.categoryNameMax);
+      const clampedOrder = Math.min(500, Math.max(0, Math.round(index)));
+      return (batch: WriteBatch) => {
+        if (!existingIds.has(categoryId)) {
+          batch.set(ref, {
+            categoryId,
+            name: clampedName,
+            sortOrder: clampedOrder,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(
+            ref,
+            {
+              name: clampedName,
+              sortOrder: clampedOrder,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+      };
+    });
+    await commitBatchedOperations(operations);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -577,8 +628,41 @@ export async function syncAllContactNumbersToFirestore(
   uid: string,
   phoneNumbers: ContactNumber[],
 ): Promise<void> {
-  for (const item of phoneNumbers) {
-    await saveContactNumberInFirestore(uid, item);
+  const path = 'contactNumbers';
+  try {
+    const existingSnap = await getDocs(collection(db, 'contactNumbers'));
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const operations = phoneNumbers.map((item) => {
+      const ref = doc(db, 'contactNumbers', item.id);
+      const clampedLabel = clampString(item.label, FIELD_LIMITS.contactLabelMax);
+      const clampedPhone = clampString(item.phone, FIELD_LIMITS.contactPhoneMax);
+      return (batch: WriteBatch) => {
+        if (!existingIds.has(item.id)) {
+          batch.set(ref, {
+            numberId: item.id,
+            label: clampedLabel,
+            phone: clampedPhone,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(
+            ref,
+            {
+              label: clampedLabel,
+              phone: clampedPhone,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+      };
+    });
+    await commitBatchedOperations(operations);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -679,6 +763,14 @@ export function subscribeCatalogBooks(
       onUpdate(items);
     },
     (error) => {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      if (!auth.currentUser && code === 'permission-denied') {
+        onError?.(error);
+        return;
+      }
       try {
         handleFirestoreError(error, OperationType.LIST, path);
       } catch (wrapped) {
@@ -688,8 +780,7 @@ export function subscribeCatalogBooks(
   );
 }
 
-export async function saveBookInFirestore(uid: string, book: Book): Promise<void> {
-  const path = `books/${book.id}`;
+function toCatalogBookDocPayload(uid: string, book: Book) {
   const safeParagraphs = book.fullDescription
     .map((p) => clampString(p, FIELD_LIMITS.fullDescriptionParagraphMax))
     .filter((p) => p.length >= FIELD_LIMITS.fullDescriptionParagraphMin)
@@ -703,34 +794,56 @@ export async function saveBookInFirestore(uid: string, book: Book): Promise<void
   const safePhotos = getBookPhotos(book).slice(0, MAX_BOOK_PHOTOS);
   const safeCover = safePhotos[0] ?? (isSafeBookPhotoSrc(book.coverImage) ? book.coverImage : '');
 
+  return {
+    bookId: book.id,
+    slug: book.slug.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 120),
+    title: clampString(book.title, FIELD_LIMITS.bookTitleMax),
+    subtitle: clampString(book.subtitle, FIELD_LIMITS.bookSubtitleMax),
+    author: clampString(book.author, FIELD_LIMITS.bookAuthorMax),
+    authorRole: clampString(book.authorRole, FIELD_LIMITS.bookAuthorRoleMax),
+    authorBio: clampString(book.authorBio, FIELD_LIMITS.bookAuthorBioMax),
+    category: clampString(book.category, FIELD_LIMITS.categoryNameMax),
+    price: Math.min(50000, Math.max(50, Math.round(book.price))),
+    publisher: clampString(book.publisher, FIELD_LIMITS.bookPublisherMax),
+    releaseDate: clampString(book.releaseDate, FIELD_LIMITS.bookReleaseDateMax),
+    isbn: clampString(book.isbn, FIELD_LIMITS.bookIsbnMax),
+    pages: Math.min(5000, Math.max(1, Math.round(book.pages))),
+    format: clampString(book.format, FIELD_LIMITS.bookFormatMax),
+    language: clampString(book.language, FIELD_LIMITS.bookLanguageMax),
+    coverImage: safeCover.slice(0, MAX_PHOTO_SRC_LENGTH),
+    galleryImages: safePhotos,
+    shortDescription: clampString(book.shortDescription, FIELD_LIMITS.shortDescriptionMax),
+    fullDescription:
+      safeParagraphs.length > 0
+        ? safeParagraphs
+        : [clampString(book.shortDescription, FIELD_LIMITS.fullDescriptionParagraphMax)],
+    chapters: safeChapters,
+    updatedBy: uid,
+    updatedAt: serverTimestamp(),
+  };
+}
+
+export async function saveBookInFirestore(uid: string, book: Book): Promise<void> {
+  const path = `books/${book.id}`;
   try {
-    await setDoc(doc(db, 'books', book.id), {
-      bookId: book.id,
-      slug: book.slug.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 120),
-      title: clampString(book.title, FIELD_LIMITS.bookTitleMax),
-      subtitle: clampString(book.subtitle, FIELD_LIMITS.bookSubtitleMax),
-      author: clampString(book.author, FIELD_LIMITS.bookAuthorMax),
-      authorRole: clampString(book.authorRole, FIELD_LIMITS.bookAuthorRoleMax),
-      authorBio: clampString(book.authorBio, FIELD_LIMITS.bookAuthorBioMax),
-      category: clampString(book.category, FIELD_LIMITS.categoryNameMax),
-      price: Math.min(50000, Math.max(50, Math.round(book.price))),
-      publisher: clampString(book.publisher, FIELD_LIMITS.bookPublisherMax),
-      releaseDate: clampString(book.releaseDate, FIELD_LIMITS.bookReleaseDateMax),
-      isbn: clampString(book.isbn, FIELD_LIMITS.bookIsbnMax),
-      pages: Math.min(5000, Math.max(1, Math.round(book.pages))),
-      format: clampString(book.format, FIELD_LIMITS.bookFormatMax),
-      language: clampString(book.language, FIELD_LIMITS.bookLanguageMax),
-      coverImage: safeCover.slice(0, MAX_PHOTO_SRC_LENGTH),
-      galleryImages: safePhotos,
-      shortDescription: clampString(book.shortDescription, FIELD_LIMITS.shortDescriptionMax),
-      fullDescription:
-        safeParagraphs.length > 0
-          ? safeParagraphs
-          : [clampString(book.shortDescription, FIELD_LIMITS.fullDescriptionParagraphMax)],
-      chapters: safeChapters,
-      updatedBy: uid,
-      updatedAt: serverTimestamp(),
+    await setDoc(doc(db, 'books', book.id), toCatalogBookDocPayload(uid, book));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveBooksBatchInFirestore(uid: string, books: Book[]): Promise<void> {
+  if (books.length === 0) return;
+  const path = 'books';
+  try {
+    const operations = books.map((book) => {
+      const ref = doc(db, 'books', book.id);
+      const payload = toCatalogBookDocPayload(uid, book);
+      return (batch: WriteBatch) => {
+        batch.set(ref, payload);
+      };
     });
+    await commitBatchedOperations(operations);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -745,6 +858,40 @@ export async function deleteBookInFirestore(bookId: string): Promise<void> {
   }
 }
 
+export async function deleteBooksBatchInFirestore(bookIds: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(bookIds.filter((id) => id.trim().length > 0)));
+  if (uniqueIds.length === 0) return;
+  const path = 'books';
+  try {
+    const operations = uniqueIds.map((bookId) => {
+      const ref = doc(db, 'books', bookId);
+      return (batch: WriteBatch) => {
+        batch.delete(ref);
+      };
+    });
+    await commitBatchedOperations(operations);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function purgeLegacyDummyBooksInFirestore(bookIds: string[]): Promise<boolean> {
+  const uniqueIds = Array.from(new Set(bookIds.filter((id) => id.trim().length > 0)));
+  if (uniqueIds.length === 0) return true;
+  try {
+    const operations = uniqueIds.map((bookId) => {
+      const ref = doc(db, 'books', bookId);
+      return (batch: WriteBatch) => {
+        batch.delete(ref);
+      };
+    });
+    await commitBatchedOperations(operations);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function syncFullPublisherDataToFirestore(
   uid: string,
   payload: {
@@ -753,13 +900,99 @@ export async function syncFullPublisherDataToFirestore(
     books: Book[];
   },
 ): Promise<void> {
-  await syncAllCategoriesToFirestore(uid, payload.categories);
-  await syncAllContactNumbersToFirestore(uid, payload.contactInfo.phoneNumbers);
-  await saveSiteContactSettingsInFirestore(uid, {
-    officeLocation: payload.contactInfo.officeLocation,
-    email: payload.contactInfo.email,
-  });
-  for (const book of payload.books) {
-    await saveBookInFirestore(uid, book);
+  const path = 'publisherSync';
+  try {
+    // Prefetch existing IDs for collections requiring immutable createdAt in parallel (1 RTT)
+    const [existingCatSnap, existingNumSnap] = await Promise.all([
+      getDocs(collection(db, 'categories')),
+      getDocs(collection(db, 'contactNumbers')),
+    ]);
+    const existingCatIds = new Set(existingCatSnap.docs.map((d) => d.id));
+    const existingNumIds = new Set(existingNumSnap.docs.map((d) => d.id));
+
+    const operations: Array<(batch: WriteBatch) => void> = [];
+
+    payload.categories.forEach((name, index) => {
+      const categoryId = slugifyId(name, 'cat');
+      const ref = doc(db, 'categories', categoryId);
+      const clampedName = clampString(name, FIELD_LIMITS.categoryNameMax);
+      const clampedOrder = Math.min(500, Math.max(0, Math.round(index)));
+      operations.push((batch) => {
+        if (!existingCatIds.has(categoryId)) {
+          batch.set(ref, {
+            categoryId,
+            name: clampedName,
+            sortOrder: clampedOrder,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(
+            ref,
+            {
+              name: clampedName,
+              sortOrder: clampedOrder,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+      });
+    });
+
+    payload.contactInfo.phoneNumbers.forEach((item) => {
+      const ref = doc(db, 'contactNumbers', item.id);
+      const clampedLabel = clampString(item.label, FIELD_LIMITS.contactLabelMax);
+      const clampedPhone = clampString(item.phone, FIELD_LIMITS.contactPhoneMax);
+      operations.push((batch) => {
+        if (!existingNumIds.has(item.id)) {
+          batch.set(ref, {
+            numberId: item.id,
+            label: clampedLabel,
+            phone: clampedPhone,
+            updatedBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(
+            ref,
+            {
+              label: clampedLabel,
+              phone: clampedPhone,
+              updatedBy: uid,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true },
+          );
+        }
+      });
+    });
+
+    operations.push((batch) => {
+      batch.set(doc(db, 'siteSettings', 'contact'), {
+        officeLocation: clampString(
+          payload.contactInfo.officeLocation,
+          FIELD_LIMITS.officeLocationMax,
+        ),
+        email: clampString(payload.contactInfo.email, FIELD_LIMITS.emailMax),
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    stripLegacyDummyBooks(payload.books).forEach((book) => {
+      const ref = doc(db, 'books', book.id);
+      const docPayload = toCatalogBookDocPayload(uid, book);
+      operations.push((batch) => {
+        batch.set(ref, docPayload);
+      });
+    });
+
+    await commitBatchedOperations(operations);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

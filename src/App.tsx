@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { ArrowLeft, Lock } from 'lucide-react';
-import { BOOKS_CATALOG } from './data/books';
 import { auth, formatFirebaseErrorMessage, trackAnalyticsEvent } from './firebase';
 import {
   createOrderInFirestore,
   createReviewInFirestore,
   deleteBookInFirestore,
+  deleteBooksBatchInFirestore,
   deleteCategoryInFirestore,
   deleteContactNumberInFirestore,
   deleteWishlistBook,
@@ -14,9 +14,11 @@ import {
   loginWithFirebaseEmail,
   loginWithFirebaseGoogle,
   logoutFromFirebase,
+  purgeLegacyDummyBooksInFirestore,
   refreshFirebaseAuthUser,
   registerWithFirebaseEmail,
   saveBookInFirestore,
+  saveBooksBatchInFirestore,
   saveCategoryInFirestore,
   saveContactMessageInFirestore,
   saveContactNumberInFirestore,
@@ -52,13 +54,16 @@ import {
   filterBooks,
   getRelatedBooks,
   getUniqueAuthors,
+  isLegacyDummyBook,
   removeCategoryAndReassign,
   slugifyId,
+  stripLegacyDummyBooks,
 } from './utils/catalog';
 import { isAuthorizedAdminEmail } from './utils/validation';
 import { AboutSection } from './components/AboutSection';
 import { AdminPanel, type AdminActionResult } from './components/AdminPanel';
 import { AuthSection } from './components/AuthSection';
+import { BookAuthGate } from './components/BookAuthGate';
 import { BookDetailPage } from './components/BookDetailPage';
 import { BookSearchSection } from './components/BookSearchSection';
 import { CheckoutModal, type OrderSubmitPayload } from './components/CheckoutModal';
@@ -75,7 +80,8 @@ const GUEST_STORAGE_KEYS = {
   orders: 'bibook_guest_orders_v1',
   categories: 'bibook_admin_categories_v1',
   contactInfo: 'bibook_admin_contact_v1',
-  catalogBooks: 'bibook_admin_books_v1',
+  catalogBooks: 'bibook_admin_books_v2',
+  legacyCatalogBooks: 'bibook_admin_books_v1',
 } as const;
 
 function safeReadStorage<T>(key: string, fallback: T): T {
@@ -108,6 +114,7 @@ export default function App() {
   // Track whether Firestore public CMS collections already hold cloud documents
   const cloudCategoriesInitializedRef = useRef(false);
   const cloudContactsInitializedRef = useRef(false);
+  const purgedDummyIdsRef = useRef<Set<string>>(new Set());
 
   // Admin-managed publisher data (persisted locally + synced with Firebase when authenticated)
   const [categories, setCategories] = useState<string[]>(() => {
@@ -145,8 +152,24 @@ export default function App() {
   });
 
   const [managedBooks, setManagedBooks] = useState<Book[]>(() => {
-    const stored = safeReadStorage<Book[]>(GUEST_STORAGE_KEYS.catalogBooks, BOOKS_CATALOG);
-    return Array.isArray(stored) && stored.length > 0 ? stored : BOOKS_CATALOG;
+    try {
+      const rawV2 = window.localStorage.getItem(GUEST_STORAGE_KEYS.catalogBooks);
+      if (rawV2 !== null) {
+        const parsed = JSON.parse(rawV2) as unknown;
+        return Array.isArray(parsed) ? stripLegacyDummyBooks(parsed as Book[]) : [];
+      }
+      const rawV1 = window.localStorage.getItem(GUEST_STORAGE_KEYS.legacyCatalogBooks);
+      if (rawV1 !== null) {
+        const parsedV1 = JSON.parse(rawV1) as unknown;
+        const cleaned = Array.isArray(parsedV1) ? stripLegacyDummyBooks(parsedV1 as Book[]) : [];
+        window.localStorage.setItem(GUEST_STORAGE_KEYS.catalogBooks, JSON.stringify(cleaned));
+        window.localStorage.removeItem(GUEST_STORAGE_KEYS.legacyCatalogBooks);
+        return cleaned;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return [];
   });
 
   // Guest fallback + Firestore synced slices
@@ -183,6 +206,7 @@ export default function App() {
 
   const signUpNameRef = useRef<HTMLInputElement | null>(null);
   const signInEmailRef = useRef<HTMLInputElement | null>(null);
+  const pendingBookSlugRef = useRef<string | null>(null);
 
   // Subscribe to Firebase Auth state & ensure user profile document exists for signed-in users
   useEffect(() => {
@@ -194,12 +218,110 @@ export default function App() {
         void ensureUserProfileDoc(user).catch(() => {
           // Ignore if rules are still propagating
         });
+        if (pendingBookSlugRef.current) {
+          const slug = pendingBookSlugRef.current;
+          pendingBookSlugRef.current = null;
+          setAdminOpen(false);
+          setSelectedBookSlug(slug);
+          window.location.hash = `book/${slug}`;
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       }
     });
     return () => unsubscribe();
   }, []);
 
-  // Attach Firestore catalog & CMS listeners only after auth is ready and a user is authenticated
+  // Load admin-uploaded books publicly for all visitors (signed up or not)
+  useEffect(() => {
+    if (!authReady) return;
+
+    const unsubCatalogBooks = subscribeCatalogBooks(
+      (cloudBooks) => {
+        const dummyIdsToPurge: string[] = [];
+        const adminOnlyCloudBooks: Partial<Book>[] = [];
+
+        for (const cb of cloudBooks) {
+          if (!cb.id) continue;
+          if (isLegacyDummyBook(cb)) {
+            if (!purgedDummyIdsRef.current.has(cb.id)) {
+              dummyIdsToPurge.push(cb.id);
+            }
+            continue;
+          }
+          adminOnlyCloudBooks.push(cb);
+        }
+
+        if (
+          dummyIdsToPurge.length > 0 &&
+          firebaseUser?.emailVerified &&
+          isAuthorizedAdminEmail(firebaseUser.email)
+        ) {
+          for (const id of dummyIdsToPurge) {
+            purgedDummyIdsRef.current.add(id);
+          }
+          void purgeLegacyDummyBooksInFirestore(dummyIdsToPurge).then((ok) => {
+            if (!ok) {
+              for (const id of dummyIdsToPurge) {
+                purgedDummyIdsRef.current.delete(id);
+              }
+            }
+          });
+        }
+
+        setManagedBooks((prev) => {
+          const prevById = new Map<string, Book>();
+          for (const b of prev) prevById.set(b.id, b);
+
+          const nextBooks: Book[] = [];
+          for (const cb of adminOnlyCloudBooks) {
+            if (!cb.id) continue;
+            const existing = prevById.get(cb.id);
+            nextBooks.push({
+              id: cb.id,
+              slug: cb.slug || existing?.slug || slugifyId(cb.title || cb.id, 'book'),
+              title: cb.title || existing?.title || 'Untitled',
+              subtitle: cb.subtitle ?? existing?.subtitle ?? '',
+              author: cb.author || existing?.author || 'BI Books Author',
+              authorRole: cb.authorRole ?? existing?.authorRole ?? '',
+              authorBio: cb.authorBio ?? existing?.authorBio ?? '',
+              category: cb.category || existing?.category || 'Fiction',
+              price: cb.price ?? existing?.price ?? 499,
+              rating: existing?.rating ?? 4.8,
+              reviewCount: existing?.reviewCount ?? 0,
+              publisher: cb.publisher || existing?.publisher || 'BI Books Publisher',
+              releaseDate: cb.releaseDate || existing?.releaseDate || '',
+              isbn: cb.isbn || existing?.isbn || '',
+              pages: cb.pages ?? existing?.pages ?? 280,
+              format: cb.format || existing?.format || 'Hardcover & E-Book',
+              language: cb.language || existing?.language || 'English',
+              coverImage: cb.coverImage ?? existing?.coverImage ?? '',
+              galleryImages:
+                cb.galleryImages && cb.galleryImages.length > 0
+                  ? cb.galleryImages
+                  : existing?.galleryImages ?? [],
+              shortDescription: cb.shortDescription || existing?.shortDescription || '',
+              fullDescription:
+                cb.fullDescription && cb.fullDescription.length > 0
+                  ? cb.fullDescription
+                  : existing?.fullDescription ?? [],
+              chapters: cb.chapters ?? existing?.chapters ?? [],
+              reviews: existing?.reviews ?? [],
+            });
+          }
+          return nextBooks;
+        });
+      },
+      () => {
+        // Fallback to local catalog books when rules are pending
+      },
+    );
+
+    return () => {
+      unsubCatalogBooks();
+    };
+  }, [authReady, firebaseUser]);
+
+  // Attach remaining CMS & review listeners once authenticated
   useEffect(() => {
     if (!authReady || !firebaseUser) {
       setCloudReviewsByBook({});
@@ -252,64 +374,14 @@ export default function App() {
       },
     );
 
-    const unsubCatalogBooks = subscribeCatalogBooks(
-      (cloudBooks) => {
-        if (cloudBooks.length > 0) {
-          setManagedBooks((prev) => {
-            const byId = new Map<string, Book>();
-            for (const b of prev) byId.set(b.id, b);
-            for (const cb of cloudBooks) {
-              if (!cb.id) continue;
-              const existing = byId.get(cb.id);
-              byId.set(cb.id, {
-                id: cb.id,
-                slug: cb.slug || existing?.slug || slugifyId(cb.title || cb.id, 'book'),
-                title: cb.title || existing?.title || 'Untitled',
-                subtitle: cb.subtitle ?? existing?.subtitle ?? '',
-                author: cb.author || existing?.author || 'BI Books Author',
-                authorRole: cb.authorRole ?? existing?.authorRole ?? '',
-                authorBio: cb.authorBio ?? existing?.authorBio ?? '',
-                category: cb.category || existing?.category || 'Fiction',
-                price: cb.price ?? existing?.price ?? 499,
-                rating: existing?.rating ?? 4.8,
-                reviewCount: existing?.reviewCount ?? 0,
-                publisher: cb.publisher || existing?.publisher || 'BI Books Publisher',
-                releaseDate: cb.releaseDate || existing?.releaseDate || '',
-                isbn: cb.isbn || existing?.isbn || '',
-                pages: cb.pages ?? existing?.pages ?? 280,
-                format: cb.format || existing?.format || 'Hardcover & E-Book',
-                language: cb.language || existing?.language || 'English',
-                coverImage: cb.coverImage ?? existing?.coverImage ?? '',
-                galleryImages:
-                  cb.galleryImages && cb.galleryImages.length > 0
-                    ? cb.galleryImages
-                    : existing?.galleryImages ?? [],
-                shortDescription: cb.shortDescription || existing?.shortDescription || '',
-                fullDescription:
-                  cb.fullDescription && cb.fullDescription.length > 0
-                    ? cb.fullDescription
-                    : existing?.fullDescription ?? [],
-                chapters: cb.chapters ?? existing?.chapters ?? [],
-                reviews: existing?.reviews ?? [],
-              });
-            }
-            return Array.from(byId.values());
-          });
-        }
-      },
-      () => {
-        // Fallback to local catalog books
-      },
-    );
-
     return () => {
       unsubReviews();
       unsubCategories();
       unsubContactNumbers();
       unsubSiteSettings();
-      unsubCatalogBooks();
     };
   }, [authReady, firebaseUser]);
+
 
   // Attach user-scoped Firestore listeners ONLY when auth is ready and user is authenticated
   useEffect(() => {
@@ -656,8 +728,8 @@ export default function App() {
           const reassigned = nextBooks.filter(
             (b, i) => managedBooks[i] && managedBooks[i].category !== b.category,
           );
-          for (const book of reassigned) {
-            await saveBookInFirestore(firebaseUser.uid, book);
+          if (reassigned.length > 0) {
+            await saveBooksBatchInFirestore(firebaseUser.uid, reassigned);
           }
         } catch (error) {
           cloudWarning = `Updated locally. Firebase sync skipped: ${formatFirebaseErrorMessage(error)}`;
@@ -802,11 +874,40 @@ export default function App() {
     [managedBooks, firebaseUser, isAdmin],
   );
 
+  const handleAdminDeleteAllBooks = useCallback(
+    async (bookIds: string[]): Promise<AdminActionResult> => {
+      if (!isAdmin) {
+        return { ok: false, message: 'Admin access is restricted to authorized publisher emails.' };
+      }
+      const idsToDelete = Array.from(new Set(bookIds.filter((id) => id.trim().length > 0)));
+      if (idsToDelete.length === 0) {
+        return { ok: true, message: 'Catalog is already empty.' };
+      }
+      const idSet = new Set(idsToDelete);
+      setManagedBooks((prev) => prev.filter((item) => !idSet.has(item.id)));
+
+      let cloudWarning: string | undefined;
+      if (firebaseUser) {
+        try {
+          await deleteBooksBatchInFirestore(idsToDelete);
+        } catch (error) {
+          cloudWarning = `Cleared locally. Firebase delete skipped: ${formatFirebaseErrorMessage(error)}`;
+        }
+      }
+      return {
+        ok: true,
+        message: `Removed ${idsToDelete.length} book(s) from the catalog.`,
+        cloudWarning,
+      };
+    },
+    [firebaseUser, isAdmin],
+  );
+
   const handleAdminResetDefaults = useCallback(() => {
     if (!isAdmin) return;
     setCategories([...BOOK_CATEGORIES]);
     setContactInfo(DEFAULT_CONTACT_INFO);
-    setManagedBooks(BOOKS_CATALOG);
+    setManagedBooks([]);
     setSelectedCategory('All');
     setSelectedAuthor('All');
   }, [isAdmin]);
@@ -1112,6 +1213,7 @@ export default function App() {
               onUpdateContactDetails={handleAdminUpdateContactDetails}
               onSaveBook={handleAdminSaveBook}
               onDeleteBook={handleAdminDeleteBook}
+              onDeleteAllBooks={handleAdminDeleteAllBooks}
               onSyncAllToFirestore={handleSyncAllToFirestore}
               onResendVerification={handleResendVerification}
               onRefreshVerification={handleRefreshVerification}
@@ -1177,17 +1279,32 @@ export default function App() {
             </section>
           )
         ) : selectedBook ? (
-          <BookDetailPage
-            book={selectedBook}
-            relatedBooks={relatedBooks}
-            isWishlisted={wishlistIds.includes(selectedBook.id)}
-            defaultReviewerName={session?.fullName ?? ''}
-            onBack={handleBackToCatalog}
-            onBuyNow={(book) => setCheckoutBook(book)}
-            onToggleWishlist={handleToggleWishlist}
-            onSelectRelatedBook={handleSelectBook}
-            onAddReview={handleAddReview}
-          />
+          session ? (
+            <BookDetailPage
+              book={selectedBook}
+              relatedBooks={relatedBooks}
+              isWishlisted={wishlistIds.includes(selectedBook.id)}
+              defaultReviewerName={session.fullName}
+              onBack={handleBackToCatalog}
+              onBuyNow={(book) => setCheckoutBook(book)}
+              onToggleWishlist={handleToggleWishlist}
+              onSelectRelatedBook={handleSelectBook}
+              onAddReview={handleAddReview}
+            />
+          ) : (
+            <BookAuthGate
+              book={selectedBook}
+              onSignUp={() => {
+                pendingBookSlugRef.current = selectedBook.slug;
+                handleNavigate('signup');
+              }}
+              onSignIn={() => {
+                pendingBookSlugRef.current = selectedBook.slug;
+                handleNavigate('signin');
+              }}
+              onBackToBooks={handleBackToCatalog}
+            />
+          )
         ) : (
           <>
             <HeroSection
@@ -1205,6 +1322,7 @@ export default function App() {
               books={filteredBooks}
               totalCatalogCount={enrichedBooks.length}
               wishlistIds={wishlistIds}
+              isSignedIn={Boolean(session)}
               onQueryChange={setSearchQuery}
               onCategoryChange={setSelectedCategory}
               onAuthorChange={setSelectedAuthor}
@@ -1272,7 +1390,13 @@ export default function App() {
         onClose={() => setWishlistOpen(false)}
         onSelectBook={handleSelectBook}
         onRemoveBook={handleToggleWishlist}
-        onBuyBook={(book) => setCheckoutBook(book)}
+        onBuyBook={(book) => {
+          if (!session) {
+            handleSelectBook(book);
+            return;
+          }
+          setCheckoutBook(book);
+        }}
       />
 
       <LegalModal doc={legalDoc} onClose={() => setLegalDoc(null)} />

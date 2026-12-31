@@ -1,19 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOOKS_CATALOG } from '../data/books';
-import { DEFAULT_CONTACT_INFO } from '../types';
+import { DEFAULT_CONTACT_INFO, type Book } from '../types';
 import {
   calculateRatingSummary,
+  chunkArray,
   filterBooks,
   formatParagraphs,
   getEditionPrice,
   getRelatedBooks,
   getUniqueAuthors,
+  isLegacyDummyBook,
+  LEGACY_DUMMY_BOOK_IDS,
   parseChapters,
   parseParagraphs,
   removeCategoryAndReassign,
   slugifyId,
+  stripLegacyDummyBooks,
 } from './catalog';
+
 import { buildContactMailtoUrl, DEFAULT_PUBLISHER_EMAIL } from './contactMail';
 import {
   enforcePhotoSlotLimit,
@@ -36,16 +41,139 @@ import {
   validateSiteContactDetails,
 } from './validation';
 
+const SAMPLE_FIXTURE_BOOKS: Book[] = [
+  {
+    id: 'bk-adm-01',
+    slug: 'bengal-philosophy-reader',
+    title: 'Bengal Philosophy Reader',
+    subtitle: 'Essays in Thought',
+    author: 'Anirban Sen',
+    authorRole: 'Author',
+    authorBio: 'Writer from Kolkata.',
+    category: 'Fiction',
+    price: 499,
+    rating: 4.8,
+    reviewCount: 2,
+    publisher: 'BI Books Publisher',
+    releaseDate: 'October 14, 2025',
+    isbn: '978-93-00001-01-1',
+    pages: 342,
+    format: 'Hardcover & E-Book',
+    language: 'English',
+    coverImage: '/assets/real-cover-1.jpg',
+    shortDescription: 'A thoughtfully edited literary work published by BI Books.',
+    fullDescription: ['A thoughtfully edited literary work published by BI Books in Kolkata.'],
+    chapters: ['Part I — Opening'],
+    reviews: [],
+  },
+  {
+    id: 'bk-adm-02',
+    slug: 'architecting-resilient-code',
+    title: 'Architecting Resilient Code',
+    subtitle: 'Distributed Systems Guide',
+    author: 'Dr. Meera Krishnan',
+    authorRole: 'Architect',
+    authorBio: 'Educator.',
+    category: 'Technology',
+    price: 899,
+    rating: 4.9,
+    reviewCount: 2,
+    publisher: 'BI Books Publisher',
+    releaseDate: 'January 22, 2026',
+    isbn: '978-93-00001-02-8',
+    pages: 486,
+    format: 'Hardcover & Digital PDF',
+    language: 'English',
+    coverImage: '/assets/real-cover-2.jpg',
+    shortDescription: 'Engineering handbook on distributed fault tolerance and backpressure.',
+    fullDescription: ['Engineering handbook on distributed fault tolerance and backpressure.'],
+    chapters: ['Chapter 1 — Failure Modes'],
+    reviews: [],
+  },
+  {
+    id: 'bk-adm-03',
+    slug: 'celestial-navigation-notes',
+    title: 'Celestial Navigation Notes',
+    subtitle: 'Astronomy Primer',
+    author: 'Prof. Soumya Banerjee',
+    authorRole: 'Physicist',
+    authorBio: 'Historian.',
+    category: 'Science',
+    price: 799,
+    rating: 4.9,
+    reviewCount: 1,
+    publisher: 'BI Books Publisher',
+    releaseDate: 'November 30, 2025',
+    isbn: '978-93-00001-03-5',
+    pages: 392,
+    format: 'Illustrated Hardcover',
+    language: 'English',
+    coverImage: '/assets/real-cover-3.jpg',
+    shortDescription: 'Illustrated study of orbital physics and classical instruments.',
+    fullDescription: ['Illustrated study of orbital physics and classical instruments.'],
+    chapters: ['Chapter 1 — Reading the Sky'],
+    reviews: [],
+  },
+  {
+    id: 'bk-adm-04',
+    slug: 'modern-bengali-poetry',
+    title: 'Modern Bengali Poetry',
+    subtitle: 'Selected Poems',
+    author: 'Nandini Mukherjee',
+    authorRole: 'Editor',
+    authorBio: 'Translator.',
+    category: 'Literature',
+    price: 549,
+    rating: 4.7,
+    reviewCount: 1,
+    publisher: 'BI Books Publisher',
+    releaseDate: 'July 4, 2025',
+    isbn: '978-93-00001-04-2',
+    pages: 296,
+    format: 'Paperback',
+    language: 'Bengali',
+    coverImage: '/assets/real-cover-4.jpg',
+    shortDescription: 'Curated selection of contemporary Bengali poetry and translations.',
+    fullDescription: ['Curated selection of contemporary Bengali poetry and translations.'],
+    chapters: ['Section I — Early Verses'],
+    reviews: [],
+  },
+  {
+    id: 'bk-adm-05',
+    slug: 'history-of-print-guilds',
+    title: 'History of Print Guilds',
+    subtitle: 'Monograph',
+    author: 'Dr. Kavita Deshmukh',
+    authorRole: 'Historian',
+    authorBio: 'Researcher.',
+    category: 'History',
+    price: 749,
+    rating: 4.8,
+    reviewCount: 1,
+    publisher: 'BI Books Publisher',
+    releaseDate: 'August 19, 2025',
+    isbn: '978-93-00001-05-9',
+    pages: 416,
+    format: 'Hardcover Edition',
+    language: 'English',
+    coverImage: '/assets/real-cover-5.jpg',
+    shortDescription: 'Historical study of print workshops and independent presses.',
+    fullDescription: ['Historical study of print workshops and independent presses.'],
+    chapters: ['Chapter 1 — College Street Presses'],
+    reviews: [],
+  },
+];
+
 test('filterBooks matches by title, author, and hyphen-insensitive ISBN', () => {
-  const byTitle = filterBooks(BOOKS_CATALOG, {
+  const byTitle = filterBooks(SAMPLE_FIXTURE_BOOKS, {
     query: 'Resilient',
     category: 'All',
     author: 'All',
   });
   assert.equal(byTitle.length, 1);
-  assert.equal(byTitle[0].id, 'bk-02');
+  assert.equal(byTitle[0].id, 'bk-adm-02');
 
-  const byAuthor = filterBooks(BOOKS_CATALOG, {
+  const byAuthor = filterBooks(SAMPLE_FIXTURE_BOOKS, {
     query: 'Anirban Sen',
     category: 'All',
     author: 'All',
@@ -53,17 +181,17 @@ test('filterBooks matches by title, author, and hyphen-insensitive ISBN', () => 
   assert.equal(byAuthor.length, 1);
   assert.equal(byAuthor[0].category, 'Fiction');
 
-  const byIsbnNoHyphens = filterBooks(BOOKS_CATALOG, {
-    query: '9788194820459',
+  const byIsbnNoHyphens = filterBooks(SAMPLE_FIXTURE_BOOKS, {
+    query: '9789300001035',
     category: 'All',
     author: 'All',
   });
   assert.equal(byIsbnNoHyphens.length, 1);
-  assert.equal(byIsbnNoHyphens[0].slug, 'atlas-of-celestial-mechanics');
+  assert.equal(byIsbnNoHyphens[0].slug, 'celestial-navigation-notes');
 });
 
 test('filterBooks combines category and author filters accurately', () => {
-  const techOnly = filterBooks(BOOKS_CATALOG, {
+  const techOnly = filterBooks(SAMPLE_FIXTURE_BOOKS, {
     query: '',
     category: 'Technology',
     author: 'All',
@@ -71,7 +199,7 @@ test('filterBooks combines category and author filters accurately', () => {
   assert.equal(techOnly.length, 1);
   assert.equal(techOnly[0].author, 'Dr. Meera Krishnan');
 
-  const mismatch = filterBooks(BOOKS_CATALOG, {
+  const mismatch = filterBooks(SAMPLE_FIXTURE_BOOKS, {
     query: '',
     category: 'History',
     author: 'Dr. Meera Krishnan',
@@ -80,15 +208,15 @@ test('filterBooks combines category and author filters accurately', () => {
 });
 
 test('getUniqueAuthors returns sorted distinct author list', () => {
-  const authors = getUniqueAuthors(BOOKS_CATALOG);
-  assert.equal(authors.length, BOOKS_CATALOG.length);
+  const authors = getUniqueAuthors(SAMPLE_FIXTURE_BOOKS);
+  assert.equal(authors.length, SAMPLE_FIXTURE_BOOKS.length);
   const sortedCopy = [...authors].sort((a, b) => a.localeCompare(b));
   assert.deepEqual(authors, sortedCopy);
 });
 
 test('getRelatedBooks excludes current book and returns complementary titles', () => {
-  const techBook = BOOKS_CATALOG.find((b) => b.category === 'Technology')!;
-  const related = getRelatedBooks(BOOKS_CATALOG, techBook, 4);
+  const techBook = SAMPLE_FIXTURE_BOOKS.find((b) => b.category === 'Technology')!;
+  const related = getRelatedBooks(SAMPLE_FIXTURE_BOOKS, techBook, 4);
   assert.equal(related.length, 4);
   assert.equal(
     related.some((b) => b.id === techBook.id),
@@ -258,7 +386,7 @@ test('parseParagraphs, formatParagraphs, parseChapters, slugifyId, and removeCat
 
   const result = removeCategoryAndReassign(
     ['Fiction', 'Technology', 'Philosophy'],
-    BOOKS_CATALOG.slice(0, 2),
+    SAMPLE_FIXTURE_BOOKS.slice(0, 2),
     'Fiction',
     'Philosophy',
   );
@@ -290,25 +418,8 @@ test('DEFAULT_CONTACT_INFO includes the official phone number and publisher emai
   );
 });
 
-test('all seeded BOOKS_CATALOG entries satisfy Firestore schema and rules constraints', () => {
-  for (const book of BOOKS_CATALOG) {
-    assert.match(book.id, /^[a-zA-Z0-9_-]{1,64}$/);
-    assert.match(book.slug, /^[a-z0-9-]{2,120}$/);
-    assert.ok(book.coverImage.length <= 300);
-    const result = validateBookEditor({
-      title: book.title,
-      author: book.author,
-      category: book.category,
-      price: book.price,
-      isbn: book.isbn,
-      releaseDate: book.releaseDate,
-      publisher: book.publisher,
-      pages: book.pages,
-      shortDescription: book.shortDescription,
-      fullDescriptionText: formatParagraphs(book.fullDescription),
-    });
-    assert.equal(result.valid, true, `Book "${book.title}" failed validation: ${JSON.stringify(result.errors)}`);
-  }
+test('BOOKS_CATALOG starts empty so only admin-added books are shown', () => {
+  assert.deepEqual(BOOKS_CATALOG, []);
 });
 
 test('buildContactMailtoUrl builds a safely encoded mailto link with reference ID and fallback email', () => {
@@ -368,3 +479,36 @@ test('bookMedia enforces max 2 photos, safe image sources, and allowed MIME type
   const fallback = getBookPhotos({ coverImage: '/assets/only.jpg' });
   assert.deepEqual(fallback, ['/assets/only.jpg']);
 });
+
+test('stripLegacyDummyBooks removes legacy dummy records by id, slug, ISBN, or cover path while preserving admin-added books', () => {
+  assert.equal(LEGACY_DUMMY_BOOK_IDS.size, 8);
+  assert.equal(isLegacyDummyBook({ id: 'bk-01' }), true);
+  assert.equal(isLegacyDummyBook({ id: 'custom-copy', slug: 'lanterns-on-the-hooghly' }), true);
+  assert.equal(isLegacyDummyBook({ id: 'custom-copy', isbn: '978-81-94820-89-3' }), true);
+  assert.equal(
+    isLegacyDummyBook({
+      id: 'custom-copy',
+      coverImage: '/src/assets/images/cover_history_empires_1795251387144.jpg',
+    }),
+    true,
+  );
+  assert.equal(isLegacyDummyBook(SAMPLE_FIXTURE_BOOKS[0]), false);
+
+  const mixed = [
+    { ...SAMPLE_FIXTURE_BOOKS[0], id: 'bk-01' },
+    { ...SAMPLE_FIXTURE_BOOKS[1], id: 'reimported-slug', slug: 'stone-and-monsoon' },
+    { ...SAMPLE_FIXTURE_BOOKS[2], id: 'reimported-isbn', isbn: '978-81-94820-11-4' },
+    SAMPLE_FIXTURE_BOOKS[0],
+  ];
+  const cleaned = stripLegacyDummyBooks(mixed);
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].id, 'bk-adm-01');
+  assert.equal(cleaned[0].title, 'Bengal Philosophy Reader');
+});
+
+test('chunkArray splits Firestore batch operations safely under the chunk limit', () => {
+  assert.deepEqual(chunkArray([], 400), []);
+  assert.deepEqual(chunkArray([1, 2, 3], 0), []);
+  assert.deepEqual(chunkArray([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+});
+

@@ -64,6 +64,7 @@ interface AdminPanelProps {
   onUpdateContactDetails: (officeLocation: string, email: string) => Promise<AdminActionResult>;
   onSaveBook: (book: Book, isNew: boolean) => Promise<AdminActionResult>;
   onDeleteBook: (bookId: string) => Promise<AdminActionResult>;
+  onDeleteAllBooks?: (bookIds: string[]) => Promise<AdminActionResult>;
   onSyncAllToFirestore?: () => Promise<AdminActionResult>;
   onResendVerification?: () => Promise<{ ok: boolean; error?: string }>;
   onRefreshVerification?: () => Promise<{ ok: boolean; verified?: boolean; error?: string }>;
@@ -163,6 +164,7 @@ export function AdminPanel({
   onUpdateContactDetails,
   onSaveBook,
   onDeleteBook,
+  onDeleteAllBooks,
   onSyncAllToFirestore,
   onResendVerification,
   onRefreshVerification,
@@ -211,6 +213,7 @@ export function AdminPanel({
   const [bookErrors, setBookErrors] = useState<Partial<Record<BookEditorField, string>>>({});
   const [bookSubmitting, setBookSubmitting] = useState(false);
   const [confirmingDeleteBook, setConfirmingDeleteBook] = useState(false);
+  const [confirmingDeleteAllBooks, setConfirmingDeleteAllBooks] = useState(false);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -537,6 +540,22 @@ export function AdminPanel({
     }
   };
 
+  const handleConfirmDeleteAllBooks = async () => {
+    if (!onDeleteAllBooks || books.length === 0) return;
+    setBookSubmitting(true);
+    const result = await onDeleteAllBooks(books.map((b) => b.id));
+    setBookSubmitting(false);
+    setConfirmingDeleteAllBooks(false);
+    if (result.ok) {
+      setSelectedBookId('new');
+      setBookDraft(createEmptyBookDraft(categories[0] ?? 'Fiction'));
+      setBookErrors({});
+      setPhotoError(null);
+      setConfirmingDeleteBook(false);
+      setStatusNotice({ message: result.message, cloudWarning: result.cloudWarning });
+    }
+  };
+
   const activeSectionLabel =
     activeTab === 'categories'
       ? 'Categories'
@@ -776,7 +795,8 @@ export function AdminPanel({
                 ) : (
                   <div className="space-y-2">
                     <p className="font-medium text-slate-800">
-                      Reset categories, contact info, and catalog to defaults?
+                      Reset categories and contact info to defaults? This clears the catalog without
+                      adding dummy books.
                     </p>
                     <div className="flex items-center gap-2">
                       <button
@@ -785,7 +805,7 @@ export function AdminPanel({
                           onResetDefaults();
                           setConfirmingReset(false);
                           setStatusNotice({
-                            message: 'Restored default categories, contact numbers, and books.',
+                            message: 'Restored default categories and contact info.',
                           });
                         }}
                         className="rounded-md bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
@@ -1173,14 +1193,48 @@ export function AdminPanel({
                       to 2 uploaded photos.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleStartNewBook}
-                    className="inline-flex h-10 items-center gap-2 rounded-md bg-[#D4A017] px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#e5b530] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]"
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    Add New Book
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onDeleteAllBooks && books.length > 0 && (
+                      !confirmingDeleteAllBooks ? (
+                        <button
+                          type="button"
+                          disabled={bookSubmitting}
+                          onClick={() => setConfirmingDeleteAllBooks(true)}
+                          className="inline-flex h-10 items-center gap-1.5 rounded-md border border-red-200 bg-white px-3.5 text-xs font-semibold text-red-700 transition-colors hover:border-red-300 hover:bg-red-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Remove All Books ({books.length})
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={bookSubmitting}
+                            onClick={handleConfirmDeleteAllBooks}
+                            className="h-10 rounded-md bg-red-700 px-3.5 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-60 whitespace-nowrap"
+                          >
+                            {bookSubmitting ? 'Removing...' : `Confirm Remove (${books.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bookSubmitting}
+                            onClick={() => setConfirmingDeleteAllBooks(false)}
+                            className="h-10 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleStartNewBook}
+                      className="inline-flex h-10 items-center gap-2 rounded-md bg-[#D4A017] px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-[#e5b530] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A]"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      Add New Book
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
@@ -1211,7 +1265,9 @@ export function AdminPanel({
                     >
                       {filteredAdminBooks.length === 0 ? (
                         <p className="px-3 py-6 text-center text-xs text-slate-500">
-                          No books match &ldquo;{bookSearch}&rdquo;.
+                          {books.length === 0
+                            ? 'No books published yet. Fill the form to publish your first book.'
+                            : `No books match "${bookSearch}".`}
                         </p>
                       ) : (
                         filteredAdminBooks.map((book) => {
@@ -1851,7 +1907,7 @@ export function AdminPanel({
                   onClick={() => {
                     onResetDefaults();
                     setStatusNotice({
-                      message: 'Restored default categories, contact numbers, and books.',
+                      message: 'Restored default categories and contact info.',
                     });
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"

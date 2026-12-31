@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react';
-import { Bookmark, Search, RotateCcw } from 'lucide-react';
+import { Bookmark, Lock, Search, RotateCcw } from 'lucide-react';
 import type { Book, BookCategory } from '../types';
 import { formatPrice } from '../utils/catalog';
 import { BookCover } from './BookCover';
@@ -14,6 +14,7 @@ interface BookSearchSectionProps {
   books: Book[];
   totalCatalogCount: number;
   wishlistIds: string[];
+  isSignedIn?: boolean;
   onQueryChange: (value: string) => void;
   onCategoryChange: (value: BookCategory | 'All') => void;
   onAuthorChange: (value: string) => void;
@@ -32,6 +33,7 @@ export function BookSearchSection({
   books,
   totalCatalogCount,
   wishlistIds,
+  isSignedIn = false,
   onQueryChange,
   onCategoryChange,
   onAuthorChange,
@@ -194,21 +196,36 @@ export function BookSearchSection({
         {/* Catalog Grid */}
         <div id="books" className="mt-10 scroll-mt-24">
           {books.length === 0 ? (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-6 py-14 text-center">
-              <p className="font-serif text-xl font-semibold text-slate-900">
-                No matching books found
-              </p>
-              <p className="mt-2 text-sm text-slate-600">
-                Try adjusting your title, author, ISBN query, or category filter.
-              </p>
-              <button
-                type="button"
-                onClick={onResetFilters}
-                className="mt-6 rounded-md bg-[#0F172A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] focus-visible:ring-offset-2"
+            totalCatalogCount === 0 ? (
+              <div
+                data-testid="empty-catalog-state"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-6 py-14 text-center"
               >
-                Clear All Filters
-              </button>
-            </div>
+                <p className="font-serif text-xl font-semibold text-slate-900">
+                  Catalog coming soon
+                </p>
+                <p className="mt-2 text-sm text-slate-600">
+                  No books have been published yet. New editions from BI Books Publisher will
+                  appear here shortly.
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-6 py-14 text-center">
+                <p className="font-serif text-xl font-semibold text-slate-900">
+                  No matching books found
+                </p>
+                <p className="mt-2 text-sm text-slate-600">
+                  Try adjusting your title, author, ISBN query, or category filter.
+                </p>
+                <button
+                  type="button"
+                  onClick={onResetFilters}
+                  className="mt-6 rounded-md bg-[#0F172A] px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F172A] focus-visible:ring-offset-2"
+                >
+                  Clear All Filters
+                </button>
+              </div>
+            )
           ) : (
             <div
               data-testid="books-grid"
@@ -226,7 +243,11 @@ export function BookSearchSection({
                         <button
                           type="button"
                           onClick={() => onSelectBook(book)}
-                          aria-label={`View details for ${book.title} by ${book.author}`}
+                          aria-label={
+                            isSignedIn
+                              ? `View details for ${book.title} by ${book.author}`
+                              : `Sign up to view details for ${book.title} by ${book.author}`
+                          }
                           className="block w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A017] focus-visible:ring-offset-2 rounded-sm"
                         >
                           <div className="rounded-md bg-slate-100 p-4">
@@ -285,11 +306,23 @@ export function BookSearchSection({
                       </div>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                      <StarRating rating={book.rating} count={book.reviewCount} />
-                      <span className="text-base font-semibold text-slate-900 tabular-nums">
-                        {formatPrice(book.price)}
-                      </span>
+                    <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                      <div className="flex items-center justify-between">
+                        <StarRating rating={book.rating} count={book.reviewCount} />
+                        <span className="text-base font-semibold text-slate-900 tabular-nums">
+                          {formatPrice(book.price)}
+                        </span>
+                      </div>
+                      {!isSignedIn && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectBook(book)}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800 hover:text-amber-950 hover:underline focus-visible:outline-none focus-visible:underline"
+                        >
+                          <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          Sign up to view details
+                        </button>
+                      )}
                     </div>
                   </article>
                 );
